@@ -1,0 +1,108 @@
+=== AgentSpike START 21:11:45 ===
+Agents: 10,000  |  BatchDivisor: 10  |  BatchSize: 1,000
+TickRate: 10.0/sec  |  SpeedMult: 5x
+Mem at start: 700,320 KB
+---
+T+10s | Ticks: 100 | AvgBatch: 0.018ms | MaxBatch: 0.189ms | GC Gen0 delta: +1 | Mem: 731,788 KB | [PASS]
+T+20s | Ticks: 200 | AvgBatch: 0.016ms | MaxBatch: 0.019ms | GC Gen0 delta: +2 | Mem: 748,856 KB | [PASS]
+T+30s | Ticks: 300 | AvgBatch: 0.015ms | MaxBatch: 0.027ms | GC Gen0 delta: +3 | Mem: 756,112 KB | [PASS]
+T+40s | Ticks: 400 | AvgBatch: 0.016ms | MaxBatch: 0.022ms | GC Gen0 delta: +4 | Mem: 762,768 KB | [PASS]
+T+50s | Ticks: 500 | AvgBatch: 0.016ms | MaxBatch: 0.024ms | GC Gen0 delta: +5 | Mem: 769,212 KB | [PASS]
+T+60s | Ticks: 600 | AvgBatch: 0.015ms | MaxBatch: 0.023ms | GC Gen0 delta: +6 | Mem: 781,632 KB | [PASS]
+T+70s | Ticks: 700 | AvgBatch: 0.016ms | MaxBatch: 0.022ms | GC Gen0 delta: +7 | Mem: 785,436 KB | [PASS]
+T+80s | Ticks: 800 | AvgBatch: 0.016ms | MaxBatch: 0.023ms | GC Gen0 delta: +8 | Mem: 791,832 KB | [PASS]
+T+90s | Ticks: 900 | AvgBatch: 0.015ms | MaxBatch: 0.017ms | GC Gen0 delta: +9 | Mem: 796,756 KB | [PASS]
+T+100s | Ticks: 1,000 | AvgBatch: 0.015ms | MaxBatch: 0.019ms | GC Gen0 delta: +10 | Mem: 801,780 KB | [PASS]
+T+110s | Ticks: 1,100 | AvgBatch: 0.016ms | MaxBatch: 0.021ms | GC Gen0 delta: +11 | Mem: 806,148 KB | [PASS]
+T+120s | Ticks: 1,200 | AvgBatch: 0.015ms | MaxBatch: 0.019ms | GC Gen0 delta: +12 | Mem: 804,100 KB | [PASS]
+T+130s | Ticks: 1,300 | AvgBatch: 0.015ms | MaxBatch: 0.016ms | GC Gen0 delta: +13 | Mem: 808,956 KB | [PASS]
+T+140s | Ticks: 1,400 | AvgBatch: 0.015ms | MaxBatch: 0.019ms | GC Gen0 delta: +14 | Mem: 812,672 KB | [PASS]
+T+150s | Ticks: 1,500 | AvgBatch: 0.015ms | MaxBatch: 0.016ms | GC Gen0 delta: +15 | Mem: 816,276 KB | [PASS]
+T+160s | Ticks: 1,600 | AvgBatch: 0.015ms | MaxBatch: 0.022ms | GC Gen0 delta: +16 | Mem: 819,256 KB | [PASS]
+T+170s | Ticks: 1,700 | AvgBatch: 0.016ms | MaxBatch: 0.023ms | GC Gen0 delta: +17 | Mem: 821,872 KB | [PASS]
+T+180s | Ticks: 1,800 | AvgBatch: 0.016ms | MaxBatch: 0.023ms | GC Gen0 delta: +18 | Mem: 825,456 KB | [PASS]
+T+190s | Ticks: 1,900 | AvgBatch: 0.015ms | MaxBatch: 0.022ms | GC Gen0 delta: +19 | Mem: 827,228 KB | [PASS]
+T+200s | Ticks: 2,000 | AvgBatch: 0.015ms | MaxBatch: 0.019ms | GC Gen0 delta: +20 | Mem: 827,876 KB | [PASS]
+T+0s | Ticks: 2,040 | AvgBatch: 0.016ms | MaxBatch: 0.022ms | GC Gen0 delta: +21 | Mem: 791,636 KB | [PASS]
+---
+=== AgentSpike END 21:15:10 ===
+Total ticks: 2,040 | GC Gen0 during soak: 21 | Final mem: 791,636 KB
+ALLOCATION: WARNING — 21 GC collection(s) observed. Investigate hot path.
+
+--- HEADROOM GUIDE ---
+Raise agentCount in Inspector (50k, 100k) until AvgBatch > 4ms to find the safety margin.
+=== AgentSpike START 21:15:38 ===
+Agents: 30,000  |  BatchDivisor: 10  |  BatchSize: 3,000
+TickRate: 10.0/sec  |  SpeedMult: 5x
+Mem at start: 711,940 KB
+---
+T+10s | Ticks: 100 | AvgBatch: 0.049ms | MaxBatch: 0.240ms | GC Gen0 delta: +1 | Mem: 749,136 KB | [PASS]
+T+20s | Ticks: 200 | AvgBatch: 0.045ms | MaxBatch: 0.051ms | GC Gen0 delta: +2 | Mem: 763,740 KB | [PASS]
+T+30s | Ticks: 300 | AvgBatch: 0.045ms | MaxBatch: 0.056ms | GC Gen0 delta: +3 | Mem: 771,140 KB | [PASS]
+T+40s | Ticks: 400 | AvgBatch: 0.045ms | MaxBatch: 0.052ms | GC Gen0 delta: +4 | Mem: 778,840 KB | [PASS]
+T+50s | Ticks: 500 | AvgBatch: 0.046ms | MaxBatch: 0.067ms | GC Gen0 delta: +5 | Mem: 786,296 KB | [PASS]
+T+60s | Ticks: 600 | AvgBatch: 0.045ms | MaxBatch: 0.057ms | GC Gen0 delta: +6 | Mem: 797,032 KB | [PASS]
+T+70s | Ticks: 700 | AvgBatch: 0.045ms | MaxBatch: 0.064ms | GC Gen0 delta: +7 | Mem: 802,276 KB | [PASS]
+T+80s | Ticks: 800 | AvgBatch: 0.045ms | MaxBatch: 0.055ms | GC Gen0 delta: +8 | Mem: 810,272 KB | [PASS]
+T+90s | Ticks: 900 | AvgBatch: 0.045ms | MaxBatch: 0.064ms | GC Gen0 delta: +9 | Mem: 815,572 KB | [PASS]
+T+100s | Ticks: 1,000 | AvgBatch: 0.045ms | MaxBatch: 0.051ms | GC Gen0 delta: +10 | Mem: 820,620 KB | [PASS]
+T+110s | Ticks: 1,100 | AvgBatch: 0.046ms | MaxBatch: 0.070ms | GC Gen0 delta: +11 | Mem: 820,428 KB | [PASS]
+T+120s | Ticks: 1,200 | AvgBatch: 0.045ms | MaxBatch: 0.079ms | GC Gen0 delta: +12 | Mem: 825,616 KB | [PASS]
+T+0s | Ticks: 1,219 | AvgBatch: 0.045ms | MaxBatch: 0.046ms | GC Gen0 delta: +12 | Mem: 841,768 KB | [PASS]
+---
+=== AgentSpike END 21:17:41 ===
+Total ticks: 1,219 | GC Gen0 during soak: 12 | Final mem: 841,768 KB
+ALLOCATION: WARNING — 12 GC collection(s) observed. Investigate hot path.
+
+--- HEADROOM GUIDE ---
+Raise agentCount in Inspector (50k, 100k) until AvgBatch > 4ms to find the safety margin.
+=== AgentSpike START 21:17:51 ===
+Agents: 50,000  |  BatchDivisor: 10  |  BatchSize: 5,000
+TickRate: 10.0/sec  |  SpeedMult: 5x
+Mem at start: 711,620 KB
+---
+T+10s | Ticks: 100 | AvgBatch: 0.078ms | MaxBatch: 0.263ms | GC Gen0 delta: +1 | Mem: 745,776 KB | [PASS]
+T+20s | Ticks: 200 | AvgBatch: 0.075ms | MaxBatch: 0.112ms | GC Gen0 delta: +2 | Mem: 761,200 KB | [PASS]
+T+30s | Ticks: 300 | AvgBatch: 0.075ms | MaxBatch: 0.107ms | GC Gen0 delta: +3 | Mem: 767,252 KB | [PASS]
+T+40s | Ticks: 400 | AvgBatch: 0.075ms | MaxBatch: 0.114ms | GC Gen0 delta: +4 | Mem: 773,036 KB | [PASS]
+T+50s | Ticks: 500 | AvgBatch: 0.075ms | MaxBatch: 0.113ms | GC Gen0 delta: +5 | Mem: 778,664 KB | [PASS]
+T+60s | Ticks: 600 | AvgBatch: 0.075ms | MaxBatch: 0.112ms | GC Gen0 delta: +6 | Mem: 783,516 KB | [PASS]
+T+70s | Ticks: 700 | AvgBatch: 0.074ms | MaxBatch: 0.083ms | GC Gen0 delta: +7 | Mem: 789,152 KB | [PASS]
+T+80s | Ticks: 800 | AvgBatch: 0.075ms | MaxBatch: 0.108ms | GC Gen0 delta: +8 | Mem: 794,348 KB | [PASS]
+T+90s | Ticks: 900 | AvgBatch: 0.075ms | MaxBatch: 0.123ms | GC Gen0 delta: +9 | Mem: 798,644 KB | [PASS]
+T+100s | Ticks: 1,000 | AvgBatch: 0.074ms | MaxBatch: 0.079ms | GC Gen0 delta: +10 | Mem: 802,800 KB | [PASS]
+T+110s | Ticks: 1,100 | AvgBatch: 0.074ms | MaxBatch: 0.090ms | GC Gen0 delta: +11 | Mem: 806,864 KB | [PASS]
+T+120s | Ticks: 1,200 | AvgBatch: 0.074ms | MaxBatch: 0.079ms | GC Gen0 delta: +12 | Mem: 810,276 KB | [PASS]
+T+0s | Ticks: 1,259 | AvgBatch: 0.076ms | MaxBatch: 0.131ms | GC Gen0 delta: +12 | Mem: 855,008 KB | [PASS]
+---
+=== AgentSpike END 21:20:13 ===
+Total ticks: 1,259 | GC Gen0 during soak: 12 | Final mem: 855,008 KB
+ALLOCATION: WARNING — 12 GC collection(s) observed. Investigate hot path.
+
+--- HEADROOM GUIDE ---
+Raise agentCount in Inspector (50k, 100k) until AvgBatch > 4ms to find the safety margin.
+=== AgentSpike START 21:20:22 ===
+Agents: 100,000  |  BatchDivisor: 10  |  BatchSize: 10,000
+TickRate: 10.0/sec  |  SpeedMult: 5x
+Mem at start: 707,556 KB
+---
+T+10s | Ticks: 100 | AvgBatch: 0.153ms | MaxBatch: 0.360ms | GC Gen0 delta: +1 | Mem: 741,852 KB | [PASS]
+T+20s | Ticks: 200 | AvgBatch: 0.150ms | MaxBatch: 0.214ms | GC Gen0 delta: +2 | Mem: 758,196 KB | [PASS]
+T+30s | Ticks: 300 | AvgBatch: 0.151ms | MaxBatch: 0.297ms | GC Gen0 delta: +3 | Mem: 767,072 KB | [PASS]
+T+40s | Ticks: 400 | AvgBatch: 0.150ms | MaxBatch: 0.291ms | GC Gen0 delta: +4 | Mem: 776,348 KB | [PASS]
+T+50s | Ticks: 500 | AvgBatch: 0.150ms | MaxBatch: 0.292ms | GC Gen0 delta: +5 | Mem: 785,444 KB | [PASS]
+T+60s | Ticks: 600 | AvgBatch: 0.151ms | MaxBatch: 0.208ms | GC Gen0 delta: +6 | Mem: 797,900 KB | [PASS]
+T+70s | Ticks: 700 | AvgBatch: 0.148ms | MaxBatch: 0.188ms | GC Gen0 delta: +7 | Mem: 800,748 KB | [PASS]
+T+80s | Ticks: 800 | AvgBatch: 0.150ms | MaxBatch: 0.243ms | GC Gen0 delta: +8 | Mem: 807,152 KB | [PASS]
+T+90s | Ticks: 900 | AvgBatch: 0.149ms | MaxBatch: 0.196ms | GC Gen0 delta: +9 | Mem: 813,568 KB | [PASS]
+T+100s | Ticks: 1,000 | AvgBatch: 0.147ms | MaxBatch: 0.181ms | GC Gen0 delta: +10 | Mem: 819,732 KB | [PASS]
+T+110s | Ticks: 1,100 | AvgBatch: 0.149ms | MaxBatch: 0.248ms | GC Gen0 delta: +11 | Mem: 826,624 KB | [PASS]
+T+120s | Ticks: 1,200 | AvgBatch: 0.151ms | MaxBatch: 0.296ms | GC Gen0 delta: +13 | Mem: 769,648 KB | [PASS]
+T+0s | Ticks: 1,212 | AvgBatch: 0.147ms | MaxBatch: 0.150ms | GC Gen0 delta: +13 | Mem: 773,152 KB | [PASS]
+---
+=== AgentSpike END 21:22:24 ===
+Total ticks: 1,212 | GC Gen0 during soak: 13 | Final mem: 773,152 KB
+ALLOCATION: WARNING — 13 GC collection(s) observed. Investigate hot path.
+
+--- HEADROOM GUIDE ---
+Raise agentCount in Inspector (50k, 100k) until AvgBatch > 4ms to find the safety margin.

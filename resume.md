@@ -1,0 +1,144 @@
+# CivilizationBuilder — Resume Guide
+
+> Pick up a session by saying: "Read resume.md and continue."
+
+---
+
+## Current State
+
+**All original phases (1–10) complete. Six post-MVP features implemented in code — camera controls, real civil war, citizen placement, unified UI theme, UI factory, and the bottom dock bar (which replaced the old SpeedControlUI).**
+
+**Code is done; the scene is behind the code.** Several components were never attached in the Editor, the UITheme asset has no frame sprites assigned, and the obsolete `SpeedControlUI` GameObject still sits under Canvas. Every outstanding Editor step is consolidated in **`Docs/scene-wiring-checklist.md`** — work through that top to bottom.
+
+The UI panels now tolerate a missing theme (they fall back to built-in dark-stone defaults with a console warning), so the game runs even before wiring is complete.
+
+---
+
+## What exists
+
+| System | File | Status |
+|---|---|---|
+| Game loop | `Core/GameManager.cs` | Done |
+| Tick engine | `Core/TickSystem.cs` | Done — SetSpeed/Pause/Resume |
+| Global constants | `Core/GameSettings.cs` | Done |
+| Event pub/sub | `Events/EventBus.cs` | Done |
+| All event types | `Events/GameEvents.cs` | Done — see full list below |
+| Terrain enum | `World/TerrainType.cs` | Done |
+| Terrain asset | `World/TerrainData.cs` | Done |
+| Grid cell data | `World/TileInfo.cs` | Done |
+| Grid state + queries | `World/WorldMap.cs` | Done |
+| Procedural generation | `World/WorldGenerator.cs` | Done |
+| Tilemap rendering | `World/WorldRenderer.cs` | Done — terrain + territory overlay |
+| **Camera pan/zoom/hover** | `World/WorldMapController.cs` | **Done — script not attached in scene** |
+| Civilization data model | `Civilization/Civilization.cs` | Done |
+| Civ lifecycle | `Civilization/CivilizationManager.cs` | Done — player-spawned only, no auto-spawn |
+| AI decisions | `Civilization/AI/CivAI.cs` | Done |
+| Expansion scoring | `Civilization/AI/ExpansionStrategy.cs` | Done |
+| War logic | `Civilization/AI/DiplomacyStrategy.cs` | Done |
+| Resource tick loop | `Resources/ResourceSystem.cs` | Done |
+| Era definition | `Eras/EraDefinition.cs` | Done — StoneAge, BronzeAge assets |
+| Era advancement | `Eras/EraSystem.cs` | Done — subscribes to NewCivSpawnedEvent |
+| Collapse conditions | `Collapse/CollapseSystem.cs` | Done — extinction + conquest; corruption → civil war |
+| Disaster events | `Collapse/DisasterSystem.cs` | Done — Famine / Plague / Flood |
+| Citizen struct | `Agents/Citizen.cs` | Done |
+| Notable class | `Agents/Notable.cs` | Done |
+| Citizen + leader system | `Agents/CitizenManager.cs` | Done — AddCitizen / SeedNewCiv exposed |
+| God power definitions | `GodPowers/GodPowerDefinition.cs` | Done |
+| God power logic | `GodPowers/GodPowerSystem.cs` | Done — 6 free powers (no energy/cooldowns); SparkRebellion delegates to TriggerCivilWar |
+| Click → civ selection | `GodPowers/MapInputHandler.cs` | Done — yields to placement mode |
+| **Citizen placement** | `GodPowers/CivPlacementController.cs` | **Done — needs scene wiring** |
+| World overview UI | `UI/WorldOverviewUI.cs` | Done — in scene as `WorldOverview` |
+| God power UI | `UI/GodPowerUI.cs` | Done — in scene |
+| Event log UI | `UI/EventLogUI.cs` | Done — in scene |
+| Civ info panel | `UI/CivInfoPanel.cs` | Done — in scene |
+| **Citizen placement UI** | `UI/CivPlacementUI.cs` | **Done — needs scene wiring** |
+| **Dock bar (speed + tabs)** | `UI/DockController.cs` | **Done — needs scene wiring; replaces deleted `SpeedControlUI.cs`** |
+| UI theme asset | `UI/UITheme.cs` + `Assets/ScriptableObjects/UITheme.asset` | Asset created — **frame sprites not yet assigned** |
+| UI factory helper | `UI/UIFactory.cs` | Done — all 5 panels + dock route through it |
+
+### Events in GameEvents.cs
+
+`TickEvent`, `CivExpandedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `CivSelectedEvent`, `GodPowerUsedEvent`, `NewCivSpawnedEvent`, `PlacementModeChangedEvent`
+
+---
+
+## Scene wiring still needed
+
+**See `Docs/scene-wiring-checklist.md`** — single ordered list of every outstanding Editor step, verified against the saved scene (`Assets/Scenes/GameManager.unity`). Summary of what the scene audit found:
+
+- `WorldMapController` GameObject exists but is an **empty shell** — the script was never attached (it also carries a stray RectTransform, UI layer, and "Player" tag)
+- `SpeedControlUI` GameObject is an empty shell whose script no longer exists — **delete it**
+- `Dock`, `CivPlacementUI`, and `CivPlacementController` are **not in the scene at all**
+- No panel has a **Theme** assigned (the scene was saved before the theme field existed)
+- `UITheme.asset` exists but `panelFrame`/`buttonFrame` are empty — the 9-slice step hasn't been done
+
+---
+
+## Target scene layout
+
+```
+GameManager         — GameManager + TickSystem
+                      Inspector: TickSystem, WorldGenerator, CivManager, CitizenManager,
+                                 ResourceSystem, EraSystem, CollapseSystem,
+                                 DisasterSystem, GodPowerSystem
+
+Grid
+ ├─ Tilemap          — terrain (Order 0)
+ ├─ TerritoryTilemap — civ color overlay (Order 1)
+ └─ HoverOverlay     — hover highlight (Order 2)        ✓ in scene
+
+WorldSystem         — WorldMap, WorldGenerator, WorldRenderer,
+                      CivilizationManager, CitizenManager,
+                      ResourceSystem, EraSystem, CollapseSystem,
+                      DisasterSystem, GodPowerSystem,
+                      MapInputHandler, CivPlacementController  ← CivPlacementController missing
+
+WorldMapController  — standalone GameObject               ← exists; script not attached
+
+Canvas
+ ├─ GodPowerUI        ✓ in scene
+ ├─ EventLogUI        ✓ in scene
+ ├─ CivInfoPanel      ✓ in scene
+ ├─ WorldOverview     ✓ in scene (script: WorldOverviewUI)
+ ├─ CivPlacementUI    ← missing
+ └─ Dock              ← missing (DockController; positions all five panels above it)
+
+(SpeedControlUI      ← obsolete shell, delete)
+```
+
+---
+
+## Key architecture decisions
+
+- **No auto-spawn**: `CivilizationManager.Initialize()` no longer auto-spawns kingdoms. The world starts empty. Player uses **CivPlacementUI** to toggle placement mode and clicks land tiles to seed citizens. A kingdom forms on the first click in an area; each subsequent click within 5 tiles of its capital adds one citizen.
+- **Proximity radius** is `const float PlacementRadius = 5f` in `CivPlacementController` — marked TODO to move to GameSettings after MVP.
+- **Collapse rules**: a civ fully collapses only by **extinction** (zero citizens — `CollapseSystem.CheckExtinction`) or **conquest** (capital captured — `CivAI.AttackEnemy`). Famine no longer collapses directly; starvation kills one citizen per tick until extinction.
+- **Civil war**: corruption held ≥ `CorruptionThreshold` (75) for `CorruptionTolerance` (15) ticks triggers `CivilizationManager.TriggerCivilWar` — the farthest ~25% of tiles secede as a new AI civ and ~25% of citizens defect with them (`CitizenManager.TransferCitizens`). Parent corruption resets to 0. The `SparkRebellion` god power forces the same split. `NewCivSpawnedEvent` triggers EraSystem (sets Stone Age).
+- **Random civ names**: `CivilizationManager.GenerateCivName()` (syllable root + government type). The next name is pre-rolled and cached so the CivPlacementUI preview matches the actual spawn. Rebellion civs also get generated names.
+- **God powers are free**: no Divine Energy, no cooldowns. `CanActivate` only requires a living selected civ.
+- **Population authority**: `CitizenManager` owns `civ.Population`. ResourceSystem writes `GrowthBuffer`; CitizenManager flushes it into births.
+- **Click routing**: `MapInputHandler` and `CivPlacementController` both subscribe to `PlacementModeChangedEvent`. When active, MapInputHandler skips its logic and CivPlacementController owns all left-clicks.
+- **WorldMap.SetOwner() approved callers**: WorldGenerator, CivilizationManager, CollapseSystem, DisasterSystem, GodPowerSystem only.
+- **Dock owns panel visibility and position**: `DockController` is the sole positioning authority for the five panels. It hides them via **CanvasGroup** (alpha/interactable/blocksRaycasts), never `SetActive(false)`, so each panel's `Awake()` EventBus subscriptions always run and panels keep accumulating state while hidden. Speed control lives on the dock's left strip.
+- **Null-theme fallback**: every theme consumer calls `UITheme.OrDefault(theme)` in `Awake()`. An unassigned Theme slot logs a warning and uses a shared runtime instance with the baked-in dark-stone defaults instead of throwing.
+
+---
+
+## Next task
+
+**Complete the Editor wiring** — work through `Docs/scene-wiring-checklist.md` top to bottom, then run the verification steps at the end of it. After that, any future visual tweaks happen in the single UITheme asset — no code edits needed.
+
+Open code TODO afterward: move `PlacementRadius` from `CivPlacementController` into `GameSettings`.
+
+---
+
+## Reference files
+
+- Architecture overview: `CLAUDE.md`
+- Lessons learned: `Docs/lessons-learned.md`
+- **Outstanding Editor steps: `Docs/scene-wiring-checklist.md`** ← start here
+- Scene wiring background (camera/speed/civil war): `Docs/scene-wiring-camera-speed-civilwar.md` (Phase B obsolete)
+- Scene wiring background (citizen placement): `Docs/scene-wiring-citizen-placement.md`
+- Scene wiring background (UI theme): `Docs/scene-wiring-ui-theme.md`
+- Scene wiring background (dock): `Docs/scene-wiring-dock.md`
+- Original design doc: `C:\Users\Drew's PC\.claude\plans\new-project-idea-idle-elegant-pretzel.md`

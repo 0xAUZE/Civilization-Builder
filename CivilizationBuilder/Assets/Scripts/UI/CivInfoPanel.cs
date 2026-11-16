@@ -1,0 +1,105 @@
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+// Top-right panel showing detailed stats for the currently selected civilization.
+// Updates on every ResourcesTickedEvent so numbers stay live without per-frame polling.
+public class CivInfoPanel : MonoBehaviour
+{
+    [SerializeField] private CivilizationManager civManager;
+    [SerializeField] private CitizenManager      citizenManager;
+    [SerializeField] private UITheme             theme;
+
+    private TextMeshProUGUI _label;
+    private int _selectedCivId = -1;
+
+    private void Awake()
+    {
+        theme = UITheme.OrDefault(theme); // tolerate an unassigned Inspector slot
+        BuildUI();
+        EventBus.Subscribe<CivSelectedEvent>(OnCivSelected);
+        EventBus.Subscribe<ResourcesTickedEvent>(OnResourcesTicked);
+        EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
+    }
+
+    private void OnDestroy()
+    {
+        EventBus.Unsubscribe<CivSelectedEvent>(OnCivSelected);
+        EventBus.Unsubscribe<ResourcesTickedEvent>(OnResourcesTicked);
+        EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
+    }
+
+    private void BuildUI()
+    {
+        UIFactory.ApplyPanel(gameObject, theme);
+
+        var vlg = gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.padding               = new RectOffset(10, 10, 8, 8);
+        vlg.childControlWidth     = true;
+        vlg.childControlHeight    = true;
+        vlg.childForceExpandWidth = false;
+
+        var csf = gameObject.AddComponent<ContentSizeFitter>();
+        csf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+        csf.verticalFit   = ContentSizeFitter.FitMode.PreferredSize;
+
+        _label = UIFactory.MakeLabel(transform, "Click a territory\nto inspect a civ.",
+                     theme.bodyFontSize, theme.textColor, theme, TextAlignmentOptions.TopLeft);
+        _label.enableWordWrapping = false;
+    }
+
+    // ── Event handlers ────────────────────────────────────────────────────────
+
+    private void OnCivSelected(CivSelectedEvent e)
+    {
+        _selectedCivId = e.CivId;
+        Refresh();
+    }
+
+    private void OnResourcesTicked(ResourcesTickedEvent e) => Refresh();
+
+    private void OnCivCollapsed(CivCollapsedEvent e)
+    {
+        Refresh(); // update panel if the selected civ just fell
+    }
+
+    // ── Display ───────────────────────────────────────────────────────────────
+
+    private void Refresh()
+    {
+        if (_selectedCivId < 0)
+        {
+            _label.color = Color.white;
+            _label.text  = "Click a territory\nto inspect a civ.";
+            return;
+        }
+
+        var civ = civManager.GetCiv(_selectedCivId);
+        if (civ == null) return;
+
+        if (civ.IsCollapsed)
+        {
+            _label.color = new Color(civ.Color.r, civ.Color.g, civ.Color.b, 0.5f);
+            _label.text  = $"<b>{civ.Name}</b>\n[Collapsed]\nPeak pop: {civ.PeakPopulation:N0}";
+            return;
+        }
+
+        var    leader      = citizenManager.GetLeader(_selectedCivId);
+        string leaderName  = leader?.Name ?? "—";
+        string warLine     = civ.AtWarWith.Count > 0 ? $"At war  ({civ.AtWarWith.Count})" : "At peace";
+        string corruption  = civ.Corruption >= 60f
+            ? $"{civ.Corruption:F0}%  (!)"
+            : $"{civ.Corruption:F0}%";
+
+        _label.color = civ.Color;
+        _label.text  =
+            $"<b>{civ.Name}</b>\n" +
+            $"Era:         {civ.CurrentEra?.EraName ?? "?"}\n" +
+            $"Leader:      {leaderName}\n" +
+            $"Pop:         {civ.Population:N0}  (peak {civ.PeakPopulation:N0})\n" +
+            $"Food:        +{civ.FoodIncome:F1}  Gold: +{civ.GoldIncome:F1}\n" +
+            $"Science:     +{civ.ScienceIncome:F1}  Prod: +{civ.ProductionIncome:F1}\n" +
+            $"Corruption:  {corruption}\n" +
+            $"{warLine}";
+    }
+}

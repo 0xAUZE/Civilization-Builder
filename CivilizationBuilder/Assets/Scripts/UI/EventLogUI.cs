@@ -1,0 +1,131 @@
+using System.Collections.Generic;
+using System.Text;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+// Bottom-right panel showing the last 25 notable game events, newest on top.
+// Subscribes to all narrative-level events; ignores high-frequency tile events.
+public class EventLogUI : MonoBehaviour
+{
+    [SerializeField] private CivilizationManager civManager;
+    [SerializeField] private UITheme             theme;
+
+    private const int MaxEntries = 25;
+
+    private readonly Queue<string> _entries = new();
+    private TextMeshProUGUI _label;
+
+    private void Awake()
+    {
+        theme = UITheme.OrDefault(theme); // tolerate an unassigned Inspector slot
+        BuildUI();
+        EventBus.Subscribe<WarDeclaredEvent>(OnWarDeclared);
+        EventBus.Subscribe<WarEndedEvent>(OnWarEnded);
+        EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
+        EventBus.Subscribe<EraAdvancedEvent>(OnEraAdvanced);
+        EventBus.Subscribe<DisasterEvent>(OnDisaster);
+        EventBus.Subscribe<LeaderDiedEvent>(OnLeaderDied);
+        EventBus.Subscribe<CitizenPromotedEvent>(OnCitizenPromoted);
+        EventBus.Subscribe<GodPowerUsedEvent>(OnGodPowerUsed);
+        EventBus.Subscribe<RebellionEvent>(OnRebellion);
+    }
+
+    private void OnDestroy()
+    {
+        EventBus.Unsubscribe<WarDeclaredEvent>(OnWarDeclared);
+        EventBus.Unsubscribe<WarEndedEvent>(OnWarEnded);
+        EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
+        EventBus.Unsubscribe<EraAdvancedEvent>(OnEraAdvanced);
+        EventBus.Unsubscribe<DisasterEvent>(OnDisaster);
+        EventBus.Unsubscribe<LeaderDiedEvent>(OnLeaderDied);
+        EventBus.Unsubscribe<CitizenPromotedEvent>(OnCitizenPromoted);
+        EventBus.Unsubscribe<GodPowerUsedEvent>(OnGodPowerUsed);
+        EventBus.Unsubscribe<RebellionEvent>(OnRebellion);
+    }
+
+    private void BuildUI()
+    {
+        GetComponent<RectTransform>().sizeDelta = new Vector2(280f, 200f);
+
+        UIFactory.ApplyPanel(gameObject, theme);
+
+        _label = UIFactory.MakeLabel(transform, "", theme.smallFontSize, theme.textColor, theme,
+                     TextAlignmentOptions.TopLeft);
+        var labelRt       = _label.GetComponent<RectTransform>();
+        labelRt.anchorMin = Vector2.zero;
+        labelRt.anchorMax = Vector2.one;
+        labelRt.offsetMin = new Vector2(8f,  6f);
+        labelRt.offsetMax = new Vector2(-8f, -6f);
+        _label.overflowMode       = TextOverflowModes.Truncate;
+        _label.enableWordWrapping = true;
+    }
+
+    // ── Entry helpers ─────────────────────────────────────────────────────────
+
+    private void Log(string text)
+    {
+        _entries.Enqueue(text);
+        while (_entries.Count > MaxEntries) _entries.Dequeue();
+        RebuildText();
+    }
+
+    private void RebuildText()
+    {
+        var arr = _entries.ToArray();
+        var sb  = new StringBuilder();
+        for (int i = arr.Length - 1; i >= 0; i--)
+        {
+            if (i < arr.Length - 1) sb.Append('\n');
+            sb.Append(arr[i]);
+        }
+        _label.text = sb.ToString();
+    }
+
+    private string CivName(int civId)
+    {
+        var civ = civManager.GetCiv(civId);
+        return civ?.Name ?? $"Civ {civId}";
+    }
+
+    // ── Event handlers ────────────────────────────────────────────────────────
+
+    private void OnWarDeclared(WarDeclaredEvent e) =>
+        Log($"<color=#FF6666>{CivName(e.AttackerCivId)}</color> declares war on <color=#FF6666>{CivName(e.DefenderCivId)}</color>");
+
+    private void OnWarEnded(WarEndedEvent e) =>
+        Log($"{CivName(e.WinnerCivId)} defeats {CivName(e.LoserCivId)}");
+
+    private void OnCivCollapsed(CivCollapsedEvent e) =>
+        Log($"<color=#888888>{CivName(e.CivId)}</color> collapses <color=#888888>({e.Reason})</color>");
+
+    private void OnEraAdvanced(EraAdvancedEvent e) =>
+        Log($"<color=#AADDFF>{CivName(e.CivId)}</color> enters the <color=#AADDFF>{e.NewEraName}</color>");
+
+    private void OnDisaster(DisasterEvent e) =>
+        Log($"<color=#FF9944>{e.DisasterName}</color> strikes {CivName(e.CivId)}");
+
+    private void OnLeaderDied(LeaderDiedEvent e)
+    {
+        if (string.IsNullOrEmpty(e.SuccessorName))
+            Log($"{e.LeaderName} dies — {CivName(e.CivId)} has no successor");
+        else
+            Log($"{e.LeaderName} dies — {e.SuccessorName} leads {CivName(e.CivId)}");
+    }
+
+    // Only log Priest promotions — Leader promotions are redundant with LeaderDiedEvent.
+    private void OnCitizenPromoted(CitizenPromotedEvent e)
+    {
+        if (e.Role == "Priest")
+            Log($"{e.NotableName} becomes Priest of {CivName(e.CivId)}");
+    }
+
+    private void OnGodPowerUsed(GodPowerUsedEvent e)
+    {
+        string target = e.TargetCivId >= 0 ? CivName(e.TargetCivId) : "the world";
+        Log($"<color=#DDAAFF>God: {e.PowerName}</color> upon {target}");
+    }
+
+    private void OnRebellion(RebellionEvent e) =>
+        Log($"<color=#FFCC44>Rebellion</color> tears through {CivName(e.OriginalCivId)}");
+}

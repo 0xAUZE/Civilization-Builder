@@ -1,0 +1,139 @@
+# CivilizationBuilder
+
+## Project Overview
+
+- **What it is:** Idle civilization simulator — multiple AI-controlled civilizations rise and fall on a procedurally generated archipelago world
+- **Player role:** Pure god figure. No player-owned civ. God powers (Bless Harvest, Call Drought, Incite War, Spark Rebellion, Broker Peace, Smite) are free and unlimited — no energy or cooldowns
+- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Sustained corruption (≥75 for 15 ticks) triggers a civil war instead — the periphery secedes as a new AI civ with ~25% of the tiles and citizens
+- **Tech stack:** Unity 6.3 LTS, C#, 2D URP, Unity Tilemap
+
+## Unity Project Location
+
+`CivilizationBuilder/CivilizationBuilder/` — the Unity project is a subfolder; `Docs/` at the root holds project docs and Unity reference documentation. Session state lives in `resume.md` at the root.
+
+## Architecture
+
+### Key Design Decisions
+
+- **Tick-based simulation:** All game logic responds to `TickEvent` via EventBus. Nothing runs in `Update()`. Speed multiplier and pause work automatically because only `TickSystem.Update()` runs each frame.
+- **EventBus decoupling:** Systems never hold direct references to each other. They publish typed struct events; other systems and UI subscribe. Always unsubscribe in `OnDestroy()`.
+- **ScriptableObjects for data:** `TerrainData`, `GameSettings`, `EraDefinition`, `GodPowerDefinition`, `ResourceType` are ScriptableObject assets. Never write to their fields at runtime — changes persist between Editor play sessions.
+- **All civs are AI-controlled:** `Civilization.AI` is always active. There is no player-owned civ. `CivilizationManager` is the only class that creates or destroys `Civilization` instances.
+- **WorldMap is authoritative:** `TileInfo.OwnerCivId == -1` means unclaimed. Always guard against -1 before using it as a civ lookup. `TileInfo.Data` is null until `WorldGenerator.PopulateMap()` finishes.
+
+### Folder Structure (`Assets/Scripts/`)
+
+```
+Core/
+  GameManager.cs          ← Singleton; initializes all systems on Start
+  TickSystem.cs           ← Publishes TickEvent; supports SetSpeed / Pause / Resume
+  GameSettings.cs         ← ScriptableObject; all global numeric constants live here
+
+Events/
+  EventBus.cs             ← Static pub/sub; Subscribe in Awake, Unsubscribe in OnDestroy
+  GameEvents.cs           ← All event structs: TickEvent, CivExpandedEvent, WarDeclaredEvent, etc.
+
+World/
+  TerrainType.cs          ← Enum: Ocean, Coast, Plains, Forest, Mountain, Desert
+  TerrainData.cs          ← ScriptableObject: MapColor, resource yields, IsLand, IsPassable
+  TileInfo.cs             ← Runtime cell data: Terrain, Data, IslandId, OwnerCivId, HasRuins
+  WorldMap.cs             ← Grid state + spatial queries (GetNeighbors, GetExpansionCandidates, etc.)
+  WorldGenerator.cs       ← Procedural archipelago: Gaussian island masks + Perlin noise + flood fill
+  WorldRenderer.cs        ← Paints WorldMap to Unity Tilemap; one Tile instance per TerrainType
+
+  WorldMapController.cs   ← Camera pan/zoom + tile hover highlight (Update-driven, not tick)
+
+Civilization/
+  Civilization.cs         ← Data model
+  CivilizationManager.cs  ← Only class that creates/destroys civs; no auto-spawn (player seeds via placement)
+  ResourceType.cs
+  AI/
+    CivAI.cs
+    ExpansionStrategy.cs
+    DiplomacyStrategy.cs
+
+Agents/
+  Citizen.cs              ← Struct: individual person
+  Notable.cs              ← Leaders and named characters
+  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv
+
+Resources/
+  ResourceSystem.cs       ← Per-tick resource income; writes GrowthBuffer
+
+Eras/
+  EraDefinition.cs        ← ScriptableObject (Stone Age, Bronze Age assets exist)
+  EraSystem.cs            ← Advancement + sets Stone Age on NewCivSpawnedEvent
+
+Collapse/
+  CollapseSystem.cs       ← Famine + corruption + conquest collapse paths
+  DisasterSystem.cs       ← Famine / Plague / Flood
+
+GodPowers/
+  GodPowerDefinition.cs   ← ScriptableObject (6 power assets)
+  GodPowerSystem.cs       ← Power execution; SparkRebellion spawns a real rebel civ
+  MapInputHandler.cs      ← Click → civ selection; yields while placement mode active
+  CivPlacementController.cs ← Citizen placement clicks (PlacementRadius — TODO: move to GameSettings)
+
+UI/
+  UITheme.cs              ← ScriptableObject: all colors/fonts/sprites; UITheme.OrDefault() guards null slots
+  UIFactory.cs            ← Static builders (ApplyPanel, MakeButton, MakeToggleButton, MakeLabel)
+  DockController.cs       ← Bottom dock bar: speed buttons + panel tabs (replaced deleted SpeedControlUI.cs)
+  GodPowerUI.cs / CivInfoPanel.cs / EventLogUI.cs / WorldOverviewUI.cs / CivPlacementUI.cs
+```
+
+### ScriptableObject Assets (`Assets/ScriptableObjects/`)
+
+```
+Tiles/         ← Six TerrainData assets (Ocean, Coast, Plains, Forest, Mountain, Desert)
+Resources/     ← ResourceType assets (Food, Gold, Science, Production, Culture)
+Eras/          ← EraDefinition assets (one per historical era)
+GodPowers/     ← GodPowerDefinition assets
+GameSettings   ← Single GameSettings asset
+```
+
+### Scene Setup (`Assets/Scenes/GameManager.unity`)
+
+- **GameManager**: `GameManager` + `TickSystem`
+- **Grid**: child Tilemaps — **Tilemap** (terrain, order 0), **TerritoryTilemap** (order 1), **HoverOverlay** (order 2)
+- **WorldSystem**: all simulation systems + `MapInputHandler` + `CivPlacementController`
+- **WorldMapController**: standalone GameObject for camera/hover
+- **Canvas**: five panels + **Dock** (`DockController` hides/shows panels via CanvasGroup and positions them)
+
+The target layout and the list of wiring steps still outstanding live in `resume.md` and `Docs/scene-wiring-checklist.md` — the saved scene currently lags the code.
+
+## World Generation Algorithm
+
+1. Place N+1 island center points with minimum separation
+2. Build a height map: multi-octave Perlin noise × Gaussian falloff from nearest center
+3. BFS flood fill to find distinct land masses above `landThreshold`
+4. Discard islands smaller than `MinIslandTileCount`; retry if fewer than `MinIslandCount` remain
+5. Classify terrain: coast tiles border ocean; interior tiles classified by a second independent noise pass
+
+## Development Phases
+
+**All 10 original phases are complete.** Post-MVP features added since: camera pan/zoom/hover (`WorldMapController`), real civil war (SparkRebellion spawns an AI civ), citizen placement (player seeds the world; no auto-spawn), unified UI theme (`UITheme` + `UIFactory`), and the bottom dock bar (`DockController`, replacing the old SpeedControlUI).
+
+| Phase | Status | Work |
+|---|---|---|
+| 1 | Done | Project setup, GameManager, TickSystem, GameSettings, EventBus, GameEvents |
+| 2 | Done | WorldGenerator, WorldMap, TileInfo, TerrainData, WorldRenderer |
+| 3 | Done | Civilization data model, CivilizationManager, territory color overlay |
+| 4 | Done | ResourceSystem tick loop |
+| 5 | Done | AI expansion, EraSystem, two EraDefinitions |
+| 6 | Done | CollapseSystem — resource depletion first |
+| 7 | Done | War mechanic, DiplomacyStrategy |
+| 8 | Done | DisasterSystem, remaining collapse paths |
+| 9 | Done | GodPowerSystem, 6 MVP god powers, player map interaction |
+| 10 | Done | EventLog UI, CivInfo panel, polish, balance |
+
+Current work state and next steps: see `resume.md`.
+
+## Slash Commands
+
+- `/project:unity-review <path/to/File.cs>` — reviews any C# Unity script for Unity API safety, CivilizationBuilder-specific rules, C# quality, and architecture issues
+
+## Known Issues / Gotchas
+
+- **ShaderGraph was missing from the initial manifest** — `com.unity.shadergraph: 17.3.0` was added manually. If a new contributor clones and gets safe mode errors about `UnityEditor.ShaderGraph`, that's the fix.
+- **New Input System only** — calling legacy `UnityEngine.Input` throws `InvalidOperationException` at runtime (not compile time). Use `UnityEngine.InputSystem` (`Mouse.current`, `Keyboard.current`). Details in `Docs/lessons-learned.md`.
+- **The saved scene lags the code** — several post-MVP components are written but not yet attached/wired in `GameManager.unity`. See `Docs/scene-wiring-checklist.md` before debugging "missing" features.

@@ -1,0 +1,156 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// Exposes the six god powers the player can activate. Powers are free and
+// unlimited — the player is a god. Timed effects (Bless Harvest, Call Drought)
+// restore FoodModifier automatically when their duration expires.
+public class GodPowerSystem : MonoBehaviour
+{
+    [SerializeField] private CivilizationManager  civManager;
+    [SerializeField] private WorldMap             worldMap;
+    [SerializeField] private CitizenManager       citizenManager;
+    [SerializeField] private GodPowerDefinition[] godPowers; // assign 6 assets in Inspector order
+
+    public int SelectedCivId { get; private set; } = -1;
+    public int PowerCount    => godPowers?.Length ?? 0;
+
+    // Timed food modifier effects keyed by civId — mirrors DisasterSystem's famine tracker
+    private readonly Dictionary<int, int> _foodModifierTicks = new();
+
+    public void Initialize()
+    {
+        EventBus.Subscribe<TickEvent>(OnTick);
+        EventBus.Subscribe<CivSelectedEvent>(OnCivSelected);
+        EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
+    }
+
+    private void OnDestroy()
+    {
+        EventBus.Unsubscribe<TickEvent>(OnTick);
+        EventBus.Unsubscribe<CivSelectedEvent>(OnCivSelected);
+        EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
+    }
+
+    private void OnTick(TickEvent e)
+    {
+        TickFoodModifiers();
+    }
+
+    private void TickFoodModifiers()
+    {
+        var expired = new List<int>();
+        foreach (var kvp in _foodModifierTicks)
+        {
+            int remaining = kvp.Value - 1;
+            if (remaining <= 0)
+            {
+                var civ = civManager.GetCiv(kvp.Key);
+                if (civ != null && !civ.IsCollapsed) civ.FoodModifier = 1f;
+                expired.Add(kvp.Key);
+            }
+            else
+                _foodModifierTicks[kvp.Key] = remaining;
+        }
+        foreach (int id in expired) _foodModifierTicks.Remove(id);
+    }
+
+    // ── Public query API ──────────────────────────────────────────────────────
+
+    public GodPowerDefinition GetDefinition(int index)  => godPowers[index];
+
+    // No energy or cooldown gating — a power is usable whenever a living civ is selected
+    public bool CanActivate(int powerIndex)
+    {
+        if (powerIndex < 0 || powerIndex >= PowerCount) return false;
+        if (SelectedCivId < 0) return false;
+        var civ = civManager.GetCiv(SelectedCivId);
+        return civ != null && !civ.IsCollapsed;
+    }
+
+    public bool TryActivate(int powerIndex)
+    {
+        if (!CanActivate(powerIndex)) return false;
+        var civ = civManager.GetCiv(SelectedCivId);
+
+        switch (powerIndex)
+        {
+            case 0: BlessHarvest(civ);   break;
+            case 1: CallDrought(civ);    break;
+            case 2: InciteWar(civ);      break;
+            case 3: SparkRebellion(civ); break;
+            case 4: BrokerPeace(civ);    break;
+            case 5: Smite(civ);          break;
+        }
+
+        EventBus.Publish(new GodPowerUsedEvent(godPowers[powerIndex].PowerName, civ.Id, civ.Capital));
+        return true;
+    }
+
+    // ── Power implementations ─────────────────────────────────────────────────
+
+    private void BlessHarvest(Civilization civ)
+    {
+        civ.FoodModifier = 2f;
+        int dur = godPowers[0].EffectDurationTicks;
+        if (dur > 0) _foodModifierTicks[civ.Id] = dur;
+    }
+
+    private void CallDrought(Civilization civ)
+    {
+        civ.FoodModifier = 0.1f;
+        int dur = godPowers[1].EffectDurationTicks;
+        if (dur > 0) _foodModifierTicks[civ.Id] = dur;
+    }
+
+    private void InciteWar(Civilization civ)
+    {
+        // Force war with the first valid non-war border neighbor; fizzles if none exists.
+        foreach (var id in DiplomacyStrategy.FindNeighboringCivIds(civ, worldMap))
+        {
+            var neighbor = civManager.GetCiv(id);
+            if (neighbor == null || neighbor.IsCollapsed || civ.AtWarWith.Contains(id)) continue;
+            civ.DeclareWar(id);
+            neighbor.DeclareWar(civ.Id);
+            EventBus.Publish(new WarDeclaredEvent(civ.Id, id));
+            return;
+        }
+    }
+
+    private void SparkRebellion(Civilization civ)
+    {
+        // Same split corruption triggers automatically — the god just forces it now.
+        // TriggerCivilWar handles tiles, citizen defection, and the RebellionEvent;
+        // it returns null (no-op) if the civ is too small to divide.
+        civManager.TriggerCivilWar(civ);
+    }
+
+    private void BrokerPeace(Civilization civ)
+    {
+        foreach (var enemyId in new List<int>(civ.AtWarWith))
+        {
+            var enemy = civManager.GetCiv(enemyId);
+            if (enemy != null) enemy.EndWar(civ.Id);
+            civ.EndWar(enemyId);
+            EventBus.Publish(new WarEndedEvent(civ.Id, enemyId));
+        }
+    }
+
+    private void Smite(Civilization civ)
+    {
+        var leader = citizenManager.GetLeader(civ.Id);
+        if (leader != null) citizenManager.KillNotable(leader);
+
+        int killCount = Mathf.Max(1, civ.Population / 4);
+        citizenManager.KillCitizens(civ, killCount);
+    }
+
+    // ── Event handlers ────────────────────────────────────────────────────────
+
+    private void OnCivSelected(CivSelectedEvent e) => SelectedCivId = e.CivId;
+
+    private void OnCivCollapsed(CivCollapsedEvent e)
+    {
+        _foodModifierTicks.Remove(e.CivId);
+        if (SelectedCivId == e.CivId) SelectedCivId = -1;
+    }
+}

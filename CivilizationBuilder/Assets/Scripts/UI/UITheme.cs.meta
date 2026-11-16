@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 53564ec4a6139a642a831760c688c2b4
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - panelFrame: {fileID: -2727194386381995188, guid: 1343b034c645a2f43931f5f4cf27871a, type: 3}
+  - buttonFrame: {fileID: -2727194386381995188, guid: 521538884020ff4418890442c0a138bc, type: 3}
+  - font: {instanceID: 0}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

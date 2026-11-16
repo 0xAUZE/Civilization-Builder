@@ -1,0 +1,166 @@
+using UnityEngine;
+
+// All game event types used with EventBus. Defined as readonly structs so
+// publishing them allocates nothing on the heap.
+
+// ── Core simulation ──────────────────────────────────────────────────────────
+
+public readonly struct TickEvent
+{
+    public readonly int TickCount;
+    public TickEvent(int tickCount) => TickCount = tickCount;
+}
+
+// ── Civilization lifecycle ───────────────────────────────────────────────────
+
+public readonly struct CivExpandedEvent
+{
+    public readonly int CivId;
+    public readonly Vector2Int Tile;
+    public CivExpandedEvent(int civId, Vector2Int tile) { CivId = civId; Tile = tile; }
+}
+
+public readonly struct WarDeclaredEvent
+{
+    public readonly int AttackerCivId;
+    public readonly int DefenderCivId;
+    public WarDeclaredEvent(int attacker, int defender) { AttackerCivId = attacker; DefenderCivId = defender; }
+}
+
+public readonly struct WarEndedEvent
+{
+    public readonly int WinnerCivId;
+    public readonly int LoserCivId;
+    public WarEndedEvent(int winner, int loser) { WinnerCivId = winner; LoserCivId = loser; }
+}
+
+public readonly struct CivCollapsedEvent
+{
+    public readonly int CivId;
+    public readonly string Reason; // "famine" | "corruption" | "conquest" | "disaster"
+    public CivCollapsedEvent(int civId, string reason) { CivId = civId; Reason = reason; }
+}
+
+public readonly struct EraAdvancedEvent
+{
+    public readonly int CivId;
+    public readonly string NewEraName;
+    public EraAdvancedEvent(int civId, string eraName) { CivId = civId; NewEraName = eraName; }
+}
+
+// ── World events ─────────────────────────────────────────────────────────────
+
+public readonly struct DisasterEvent
+{
+    public readonly int CivId;
+    public readonly string DisasterName;
+    public readonly Vector2Int Tile;
+    public DisasterEvent(int civId, string name, Vector2Int tile) { CivId = civId; DisasterName = name; Tile = tile; }
+}
+
+public readonly struct RebellionEvent
+{
+    public readonly int OriginalCivId;
+    public readonly int NewCivId; // the civ that spawns from the rebel territory
+    public RebellionEvent(int original, int newCiv) { OriginalCivId = original; NewCivId = newCiv; }
+}
+
+// ── Resource simulation ──────────────────────────────────────────────────────
+
+// Published by ResourceSystem after all civs are processed each tick.
+// UI subscribes to this instead of TickEvent to guarantee it reads post-tick values.
+public readonly struct ResourcesTickedEvent { }
+
+// ── Agent / notable events ───────────────────────────────────────────────────
+
+// Published when an ephemeral citizen is promoted to a persistent named Notable.
+public readonly struct CitizenPromotedEvent
+{
+    public readonly int    CivId;
+    public readonly string NotableName;
+    public readonly string Role;
+    public CitizenPromotedEvent(int civId, string name, string role)
+    {
+        CivId = civId; NotableName = name; Role = role;
+    }
+}
+
+// Published when a Leader Notable dies and succession resolves.
+public readonly struct LeaderDiedEvent
+{
+    public readonly int    CivId;
+    public readonly string LeaderName;
+    public readonly string SuccessorName; // empty string if the civ had no living citizens left
+    public LeaderDiedEvent(int civId, string leaderName, string successorName)
+    {
+        CivId = civId; LeaderName = leaderName; SuccessorName = successorName;
+    }
+}
+
+// ── Citizen emergent events ──────────────────────────────────────────────────
+
+// Published when a high-aggression citizen escalates into a notable feud.
+public readonly struct CitizenFeudEvent
+{
+    public readonly int        CivId;
+    public readonly Vector2Int Tile;
+    public CitizenFeudEvent(int civId, Vector2Int tile) { CivId = civId; Tile = tile; }
+}
+
+// Published when a high-faith citizen converts; PriestName is empty if the civ already has a Priest.
+public readonly struct CitizenConvertedEvent
+{
+    public readonly int    CivId;
+    public readonly string PriestName;
+    public CitizenConvertedEvent(int civId, string priestName) { CivId = civId; PriestName = priestName; }
+}
+
+// Published when a citizen relocates within their civ's territory.
+public readonly struct CitizenMigratedEvent
+{
+    public readonly int        CivId;
+    public readonly Vector2Int From;
+    public readonly Vector2Int To;
+    public CitizenMigratedEvent(int civId, Vector2Int from, Vector2Int to) { CivId = civId; From = from; To = to; }
+}
+
+// ── Player input ─────────────────────────────────────────────────────────────
+
+// Published by CivPlacementUI when the player toggles citizen placement mode on or off.
+public readonly struct PlacementModeChangedEvent
+{
+    public readonly bool Active;
+    public PlacementModeChangedEvent(bool active) => Active = active;
+}
+
+// Published by MapInputHandler when the player clicks a civ's territory tile.
+public readonly struct CivSelectedEvent
+{
+    public readonly int CivId;
+    public CivSelectedEvent(int civId) => CivId = civId;
+}
+
+// ── Civilization spawning ─────────────────────────────────────────────────
+
+// Published by CivilizationManager when a brand-new civ is added mid-game
+// (e.g. from a rebellion). Subscribers use this to seed era and citizens.
+public readonly struct NewCivSpawnedEvent
+{
+    public readonly int CivId;
+    public NewCivSpawnedEvent(int civId) => CivId = civId;
+}
+
+// ── God powers ───────────────────────────────────────────────────────────────
+
+public readonly struct GodPowerUsedEvent
+{
+    public readonly string PowerName;
+    public readonly int TargetCivId;     // -1 if the power targets a tile directly
+    public readonly Vector2Int TargetTile;
+    public GodPowerUsedEvent(string name, int targetCiv, Vector2Int tile)
+    {
+        PowerName = name;
+        TargetCivId = targetCiv;
+        TargetTile = tile;
+    }
+}

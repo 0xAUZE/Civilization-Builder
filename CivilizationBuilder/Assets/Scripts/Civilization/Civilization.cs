@@ -1,0 +1,78 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// Plain C# class (not MonoBehaviour) — owned and managed by CivilizationManager.
+public class Civilization
+{
+    public int Id { get; }
+    public string Name { get; }
+    public Color Color { get; }
+    public Vector2Int Capital { get; }
+
+    public HashSet<Vector2Int> Territory { get; } = new();
+    // Phase 4 changes the key type from enum to ScriptableObject ResourceType asset
+    public Dictionary<ResourceType, float> Resources { get; } = new();
+
+    public EraDefinition CurrentEra { get; set; } // assigned by EraSystem.Initialize()
+
+    private int _population;
+    public int Population
+    {
+        get => _population;
+        set
+        {
+            _population = value;
+            if (_population > PeakPopulation) PeakPopulation = _population;
+        }
+    }
+    public int PeakPopulation { get; private set; }
+    public bool IsCollapsed { get; private set; }
+
+    public float Happiness { get; set; } = 50f;
+    public float Corruption { get; set; } = 0f;
+    public float MilitaryStrength { get; set; } = 0f;
+
+    // Written by ResourceSystem each tick — used by CollapseSystem and UI
+    public int   FamineTicks     { get; set; }
+    public int   CorruptionTicks { get; set; } // consecutive ticks above CorruptionThreshold
+    public float GrowthBuffer    { get; set; } // fractional population accumulator
+
+    // Multiplicative food yield modifier — 1f normally; lowered by Famine disasters, raised by god powers
+    public float FoodModifier { get; set; } = 1f;
+
+    // Per-tick income rates, cached here so UI and god powers don't recalculate
+    public float FoodIncome       { get; set; }
+    public float GoldIncome       { get; set; }
+    public float ProductionIncome { get; set; }
+    public float ScienceIncome    { get; set; }
+
+    public CivAI AI { get; }
+
+    public Civilization(int id, string name, Color color, Vector2Int capital, int startingPopulation)
+    {
+        Id         = id;
+        Name       = name;
+        Color      = color;
+        Capital    = capital;
+        Population = startingPopulation;
+
+        // Pre-populate every resource key so callers never need to check ContainsKey
+        foreach (ResourceType rt in System.Enum.GetValues(typeof(ResourceType)))
+            Resources[rt] = 0f;
+
+        AI = new CivAI(this);
+    }
+
+    public HashSet<int> AtWarWith { get; } = new();
+
+    public void DeclareWar(int enemyCivId) => AtWarWith.Add(enemyCivId);
+    public void EndWar(int enemyCivId)     => AtWarWith.Remove(enemyCivId);
+    public void ClaimTile(Vector2Int pos)  => Territory.Add(pos);
+    public void LoseTile(Vector2Int pos)   => Territory.Remove(pos);
+
+    public void Collapse()
+    {
+        IsCollapsed = true;
+        Territory.Clear(); // CollapseSystem has already reverted WorldMap ownership for each tile
+    }
+}
