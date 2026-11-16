@@ -1,3 +1,4 @@
+using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,6 +9,7 @@ public class CivInfoPanel : MonoBehaviour
 {
     [SerializeField] private CivilizationManager civManager;
     [SerializeField] private CitizenManager      citizenManager;
+    [SerializeField] private CitySystem          citySystem;
     [SerializeField] private UITheme             theme;
 
     private TextMeshProUGUI _label;
@@ -100,6 +102,29 @@ public class CivInfoPanel : MonoBehaviour
             $"Food:        +{civ.FoodIncome:F1}  Gold: +{civ.GoldIncome:F1}\n" +
             $"Science:     +{civ.ScienceIncome:F1}  Prod: +{civ.ProductionIncome:F1}\n" +
             $"Corruption:  {corruption}\n" +
-            $"{warLine}";
+            $"{warLine}" +
+            BuildCityLines(civ, leaderName);
+    }
+
+    // One line per city: governor, residents, and average loyalty. "(!)" marks a city
+    // in unrest — below the secession threshold, so its prince may break away.
+    private string BuildCityLines(Civilization civ, string leaderName)
+    {
+        if (citySystem == null) return "";
+
+        var sb = new StringBuilder("\nCities:");
+        foreach (var city in citySystem.Cities)
+        {
+            if (city.IsDestroyed || city.CivId != civ.Id) continue;
+
+            string governor = city.IsCapital
+                ? $"King {leaderName}"
+                : $"Prince {city.Governor?.Name ?? "—"}";
+            string unrest = city.UnrestSweeps > 0 ? "  (!)" : "";
+
+            sb.Append($"\n {(city.IsCapital ? "*" : "-")} {city.Name} — {governor}" +
+                      $"   pop {city.Population:N0}   loyalty {city.Loyalty:F0}%{unrest}");
+        }
+        return sb.ToString();
     }
 }

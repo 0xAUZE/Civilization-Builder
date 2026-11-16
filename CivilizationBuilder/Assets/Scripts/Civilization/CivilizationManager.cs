@@ -86,23 +86,25 @@ public class CivilizationManager : MonoBehaviour
     // Called by CollapseSystem after a civ dies. Hook for future respawn logic (Phase 8+).
     public void OnCivCollapsed(Civilization civ) { }
 
-    // Creates a brand-new civ from a set of rebel tiles stripped from parent during a rebellion.
-    // Publishes CivExpandedEvent per tile so WorldRenderer paints the territory automatically,
-    // then publishes NewCivSpawnedEvent so EraSystem and CitizenManager can seed the new civ.
-    public Civilization SpawnRebellionCiv(Civilization parent, List<Vector2Int> rebelTiles)
+    // Creates a brand-new civ out of a seceding city's district: the given tiles move from
+    // parent to the new civ, whose capital is the city's own tile. Called only by
+    // CitySystem.Secede, which then handles citizens, the leader, and the events.
+    // Publishes CivExpandedEvent per tile so WorldRenderer repaints the territory, then
+    // NewCivSpawnedEvent so EraSystem can set the new civ's era.
+    public Civilization SpawnSecessionCiv(Civilization parent, Vector2Int capital, List<Vector2Int> tiles)
     {
-        if (rebelTiles == null || rebelTiles.Count == 0) return null;
+        if (tiles == null || tiles.Count == 0) return null;
 
-        var    capital = FindCentroid(rebelTiles);
-        int    newId   = _civs.Count;
-        string name    = GenerateCivName(); // rebels declare a new nation, not "Rebel X"
-        Color  color   = CivColors[newId % CivColors.Length];
+        int    newId = _civs.Count;
+        string name  = GenerateCivName(); // rebels declare a new nation, not "Rebel X"
+        Color  color = CivColors[newId % CivColors.Length];
 
         var newCiv = new Civilization(newId, name, color, capital, 0);
         _civs.Add(newCiv);
 
-        foreach (var pos in rebelTiles)
+        foreach (var pos in tiles)
         {
+            parent.LoseTile(pos);
             worldMap.SetOwner(pos, newId);
             newCiv.ClaimTile(pos);
             EventBus.Publish(new CivExpandedEvent(newId, pos)); // WorldRenderer re-paints each tile
@@ -110,48 +112,6 @@ public class CivilizationManager : MonoBehaviour
 
         EventBus.Publish(new NewCivSpawnedEvent(newId));
         return newCiv;
-    }
-
-    // Splits the most distant ~25% of the parent's territory into a brand-new AI civ,
-    // with a matching share of its citizens defecting. Called by CollapseSystem when
-    // corruption stays critical, and by the Spark Rebellion god power.
-    // Returns the rebel civ, or null if the parent is too small to divide.
-    public Civilization TriggerCivilWar(Civilization parent)
-    {
-        // Both sides need at least one tile and one citizen to be viable
-        if (parent.Territory.Count < 2 || parent.Population < 2) return null;
-
-        // Periphery rebels first: sort owned tiles farthest-from-capital first.
-        // The capital sorts last (distance 0), so the parent always keeps it.
-        var tiles = new List<Vector2Int>(parent.Territory);
-        tiles.Sort((a, b) =>
-            (b - parent.Capital).sqrMagnitude.CompareTo((a - parent.Capital).sqrMagnitude));
-
-        int count      = Mathf.Max(1, tiles.Count / 4);
-        var rebelTiles = new List<Vector2Int>(count);
-        for (int i = 0; i < count; i++)
-        {
-            var pos = tiles[i];
-            // Unclaim from parent first — SpawnRebellionCiv reassigns ownership and
-            // publishes CivExpandedEvent, which re-paints the territory overlay.
-            worldMap.SetOwner(pos, -1);
-            parent.LoseTile(pos);
-            rebelTiles.Add(pos);
-        }
-
-        var rebel = SpawnRebellionCiv(parent, rebelTiles);
-
-        // A quarter of the people defect with the land (at least one), then crown
-        // their own leader from among the defectors.
-        citizenManager.TransferCitizens(parent, rebel, Mathf.Max(1, parent.Population / 4));
-        citizenManager.PromoteLeader(rebel);
-
-        // The schism vents the pressure — corruption restarts from zero
-        parent.Corruption      = 0f;
-        parent.CorruptionTicks = 0;
-
-        EventBus.Publish(new RebellionEvent(parent.Id, rebel.Id));
-        return rebel;
     }
 
     private void OnDestroy()
@@ -207,14 +167,5 @@ public class CivilizationManager : MonoBehaviour
         worldMap.SetOwner(pos, civ.Id);
         civ.ClaimTile(pos);
         EventBus.Publish(new CivExpandedEvent(civ.Id, pos));
-    }
-
-    // Returns the tile whose grid position is closest to the island's geometric centroid
-    private static Vector2Int FindCentroid(List<Vector2Int> tiles)
-    {
-        float cx = tiles.Average(t => (float)t.x);
-        float cy = tiles.Average(t => (float)t.y);
-        var center = new Vector2(cx, cy);
-        return tiles.OrderBy(t => (new Vector2(t.x, t.y) - center).sqrMagnitude).First();
     }
 }

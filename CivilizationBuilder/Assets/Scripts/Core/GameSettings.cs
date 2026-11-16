@@ -22,11 +22,25 @@ public class GameSettings : ScriptableObject
     [Tooltip("Placement clicks within this many tiles of a kingdom's capital add a citizen to it; farther clicks found a new kingdom")]
     public float PlacementRadius = 5f;
 
-    [Header("Corruption / Civil War")]
+    [Header("Corruption")]
     public int   FamineTolerance      = 10;   // ticks with negative food before starvation deaths begin
-    public int   CorruptionTolerance  = 15;   // ticks above CorruptionThreshold before civil war fires
-    public float CorruptionThreshold  = 75f;
+    public int   CorruptionTolerance  = 15;   // UNUSED since city secession replaced the corruption civil war
+    public float CorruptionThreshold  = 75f;  // only feeds Civilization.CorruptionTicks now
     public float CorruptionGrowthRate = 0.1f; // corruption gained per (territory − goldIncome) per tick
+
+    [Header("Cities / Loyalty / Secession")]
+    [Tooltip("A newly claimed tile at least this many tiles from every city of the kingdom becomes a new city")]
+    public float CityFoundingDistance = 6f;
+    [Tooltip("Population a kingdom needs per existing city before it can found another")]
+    public int   CityMinPopulation = 40;
+    [Tooltip("Baseline loyalty target (0–100) before corruption, famine, war, distance and the prince are applied")]
+    public float LoyaltyBase = 70f;
+    [Tooltip("Max loyalty points a citizen moves toward their city's target per sweep (one sweep = CitizenBatchDivisor ticks)")]
+    public float LoyaltyDriftPerSweep = 5f;
+    [Tooltip("A city whose average loyalty is below this is in unrest")]
+    public float SecessionLoyaltyThreshold = 30f;
+    [Tooltip("Consecutive sweeps of unrest before an ambitious prince secedes")]
+    public int   SecessionUnrestSweeps = 5;
 
     [Header("Disasters")]
     public float DisasterChancePerTick  = 0.005f; // probability per active civ per tick

@@ -1002,6 +1002,7 @@ GameObject:
   - component: {fileID: 1570943750}
   - component: {fileID: 1570943749}
   - component: {fileID: 1570943751}
+  - component: {fileID: 1570943752}
   m_Layer: 0
   m_Name: WorldSystem
   m_TagString: Untagged
@@ -1154,6 +1155,7 @@ MonoBehaviour:
   settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
   civManager: {fileID: 1570943743}
   worldMap: {fileID: 1570943741}
+  citySystem: {fileID: 1570943752}
 --- !u!114 &1570943748
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1199,6 +1201,7 @@ MonoBehaviour:
   civManager: {fileID: 1570943743}
   worldMap: {fileID: 1570943741}
   citizenManager: {fileID: 1570943747}
+  citySystem: {fileID: 1570943752}
   godPowers:
   - {fileID: 11400000, guid: 6338f370aa6d29047b2f951c468a8ef9, type: 2}
   - {fileID: 11400000, guid: 6723e182e4d09db4d8295f62b7a6d713, type: 2}
@@ -1222,6 +1225,22 @@ MonoBehaviour:
   civManager: {fileID: 1570943743}
   citizenManager: {fileID: 1570943747}
   settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
+--- !u!114 &1570943752
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1570943738}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ef47c6f578405a74ea830de11d9fcce2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CitySystem
+  settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
+  worldMap: {fileID: 1570943741}
+  civManager: {fileID: 1570943743}
+  citizenManager: {fileID: 1570943747}
 --- !u!1 &1587820536
 GameObject:
   m_ObjectHideFlags: 0
@@ -1506,6 +1525,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CivInfoPanel
   civManager: {fileID: 1570943743}
   citizenManager: {fileID: 1570943747}
+  citySystem: {fileID: 1570943752}
   theme: {fileID: 11400000, guid: d4b3ce2378baf014b90c0825243149dd, type: 2}
 --- !u!1 &1896175527
 GameObject:
@@ -1557,6 +1577,52 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WorldOverviewUI
   civManager: {fileID: 1570943743}
   theme: {fileID: 11400000, guid: d4b3ce2378baf014b90c0825243149dd, type: 2}
+--- !u!1 &1970670275
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1970670277}
+  - component: {fileID: 1970670276}
+  m_Layer: 0
+  m_Name: CityRenderer
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1970670276
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1970670275}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4a23382fc8d9c8d45b9a0cf7c3c95451, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CityRenderer
+  citySystem: {fileID: 1570943752}
+  sortingOrder: 4
+--- !u!4 &1970670277
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1970670275}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2025546116
 GameObject:
   m_ObjectHideFlags: 0
@@ -1840,3 +1906,4 @@ SceneRoots:
   - {fileID: 306189786}
   - {fileID: 570187562}
   - {fileID: 985119245}
+  - {fileID: 1970670277}

@@ -65,6 +65,43 @@ public readonly struct RebellionEvent
     public RebellionEvent(int original, int newCiv) { OriginalCivId = original; NewCivId = newCiv; }
 }
 
+// ── Cities ───────────────────────────────────────────────────────────────────
+
+// Published when a kingdom founds a new (non-capital) city. The founder becomes its prince.
+public readonly struct CityFoundedEvent
+{
+    public readonly int        CivId;
+    public readonly string     CityName;
+    public readonly string     FounderName;
+    public readonly Vector2Int Tile;
+    public CityFoundedEvent(int civId, string cityName, string founderName, Vector2Int tile)
+    {
+        CivId = civId; CityName = cityName; FounderName = founderName; Tile = tile;
+    }
+}
+
+// Published when a city breaks away under its prince and becomes the capital of a new civ.
+// RebellionEvent is published alongside it for systems that only care that a split happened.
+public readonly struct CitySecededEvent
+{
+    public readonly int    ParentCivId;
+    public readonly int    NewCivId;
+    public readonly string CityName;
+    public readonly string PrinceName;
+    public CitySecededEvent(int parentCivId, int newCivId, string cityName, string princeName)
+    {
+        ParentCivId = parentCivId; NewCivId = newCivId; CityName = cityName; PrinceName = princeName;
+    }
+}
+
+// Published when a city is destroyed because its tile was lost (conquest or flood).
+public readonly struct CityLostEvent
+{
+    public readonly int    CivId;
+    public readonly string CityName;
+    public CityLostEvent(int civId, string cityName) { CivId = civId; CityName = cityName; }
+}
+
 // ── Resource simulation ──────────────────────────────────────────────────────
 
 // Published by ResourceSystem after all civs are processed each tick.

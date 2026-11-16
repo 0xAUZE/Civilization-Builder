@@ -1,0 +1,376 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// Owns every City: founding, district (tile → city) assignment, per-city loyalty
+// aggregates, and secession. The only class that creates or mutates City instances.
+//
+// How the pieces fit:
+//   • Founding   — when a kingdom claims a tile far from all its cities, the nearest
+//                  citizen founds a city there and becomes its prince.
+//   • Districts  — every owned tile is administered by the kingdom's nearest city.
+//   • Loyalty    — CitizenManager updates each citizen's loyalty in its time-sliced sweep,
+//                  pulling it toward the citizen's city's LoyaltyTarget (computed here from
+//                  corruption, famine, war, distance from the capital, and the prince).
+//                  It reports a sample per citizen; when the sweep completes we fold the
+//                  samples into each city's average.
+//   • Secession  — a non-capital city in sustained unrest whose prince is more ambitious
+//                  than loyal breaks away as a new kingdom, with the prince as king.
+//                  Disloyal residents join him; loyal ones walk back to the old kingdom.
+public class CitySystem : MonoBehaviour
+{
+    [SerializeField] private GameSettings        settings;
+    [SerializeField] private WorldMap            worldMap;
+    [SerializeField] private CivilizationManager civManager;
+    [SerializeField] private CitizenManager      citizenManager;
+
+    // ── Loyalty target weights (points on the 0–100 loyalty scale) ────────────
+    private const float CorruptionWeight    = 0.30f; // × corruption (0–100) → up to −30
+    private const float FaminePenalty       = 20f;   // kingdom is losing food
+    private const float WarPenalty          = 8f;    // kingdom is at war
+    private const float CapitalBonus        = 10f;   // the seat of power is the most loyal place
+    private const float DistancePenaltyRate = 0.8f;  // per tile between city and capital…
+    private const float DistancePenaltyMax  = 20f;   // …capped here
+    private const float PrinceInfluence     = 20f;   // × (fealty − ambition) → −20 … +20
+
+    // Residents with loyalty below this side with a seceding prince. Tuned with
+    // CitizenManager.PersonalLoyaltyBias so that a rebelling city (average ≈ 30) still has
+    // a loyal minority who refuse and walk back to the old kingdom.
+    private const int   DefectionThreshold       = 40;
+    // Spark Rebellion: loyalty stripped from the target city's residents before it secedes
+    private const int   SparkRebellionLoyaltyHit = 15;
+    // Fraction of corruption the parent keeps after a secession (the schism vents pressure)
+    private const float PostSecessionCorruption  = 0.5f;
+
+    private static readonly string[] NamePrefixes =
+        { "Ash", "Bel", "Cor", "Dun", "Elm", "Fair", "Gold", "High", "Iron", "King",
+          "Lake", "Mar", "North", "Oak", "Port", "Red", "Stone", "Thorn", "West", "Wolf" };
+    private static readonly string[] NameSuffixes =
+        { "ford", "haven", "burg", "mouth", "stead", "ton", "wick", "gate", "fell", "watch", "hold", "moor" };
+
+    private readonly List<City> _cities = new();
+
+    // True while Secede() is moving tiles to the new civ. CivilizationManager publishes a
+    // CivExpandedEvent per tile during that hand-over; this flag stops OnCivExpanded from
+    // re-districting them (they already belong to the seceding city).
+    private bool _secessionInProgress;
+
+    // Every city ever created, including destroyed ones (check IsDestroyed). City.Id is
+    // its index here, so ids stay valid forever.
+    public IReadOnlyList<City> Cities => _cities;
+
+    // Subscribes in Awake (not an Initialize() called by GameManager) because it only
+    // reacts to events and needs no ordered start-up — same pattern as WorldRenderer.
+    private void Awake()
+    {
+        EventBus.Subscribe<CivExpandedEvent>(OnCivExpanded);
+        EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
+        EventBus.Subscribe<TickEvent>(OnTick);
+    }
+
+    private void OnDestroy()
+    {
+        EventBus.Unsubscribe<CivExpandedEvent>(OnCivExpanded);
+        EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
+        EventBus.Unsubscribe<TickEvent>(OnTick);
+    }
+
+    // ── Queries ───────────────────────────────────────────────────────────────
+
+    // The city administering a tile, or null. Validates the cached TileInfo.CityId:
+    // it can be stale after a tile changes hands or a city is destroyed.
+    public City GetCityAt(Vector2Int tile, int civId)
+    {
+        var info = worldMap.GetTile(tile);
+        if (info == null || info.OwnerCivId != civId) return null;
+        if (info.CityId < 0 || info.CityId >= _cities.Count) return null;
+
+        var city = _cities[info.CityId];
+        return !city.IsDestroyed && city.CivId == civId ? city : null;
+    }
+
+    public int CountCities(int civId)
+    {
+        int count = 0;
+        foreach (var city in _cities)
+            if (!city.IsDestroyed && city.CivId == civId) count++;
+        return count;
+    }
+
+    // ── Event handlers ────────────────────────────────────────────────────────
+
+    private void OnCivExpanded(CivExpandedEvent e)
+    {
+        if (_secessionInProgress) return;
+
+        var civ = civManager.GetCiv(e.CivId);
+        if (civ == null || civ.IsCollapsed) return;
+
+        // First tile a kingdom ever claims: its capital becomes its first city
+        if (CountCities(civ.Id) == 0)
+            CreateCity(civ, civ.Capital, isCapital: true, governor: null);
+
+        var nearest = FindNearestCity(civ.Id, e.Tile, out float distance);
+        if (nearest == null) return;
+
+        // Far from every existing city and enough people to support another → found one here
+        if (distance >= settings.CityFoundingDistance &&
+            civ.Population >= settings.CityMinPopulation * CountCities(civ.Id) &&
+            TryFoundCity(civ, e.Tile))
+            return; // founding re-districts the whole kingdom, including this tile
+
+        var info = worldMap.GetTile(e.Tile);
+        if (info != null) info.CityId = nearest.Id;
+    }
+
+    private void OnCivCollapsed(CivCollapsedEvent e)
+    {
+        // The civ is gone — its cities go with it. (CitizenManager kills the notables.)
+        foreach (var city in _cities)
+            if (city.CivId == e.CivId) city.IsDestroyed = true;
+    }
+
+    private void OnTick(TickEvent e)
+    {
+        // A non-capital city whose own tile is no longer held by its kingdom has fallen.
+        // Capitals are exempt: losing a capital to conquest collapses the whole civ, which
+        // OnCivCollapsed handles.
+        for (int i = 0; i < _cities.Count; i++) // index loop: DestroyCity doesn't resize the list
+        {
+            var city = _cities[i];
+            if (city.IsDestroyed || city.IsCapital) continue;
+            if (worldMap.GetTile(city.Tile)?.OwnerCivId == city.CivId) continue;
+            DestroyCity(city);
+        }
+    }
+
+    // ── Founding ──────────────────────────────────────────────────────────────
+
+    private bool TryFoundCity(Civilization civ, Vector2Int tile)
+    {
+        // Whoever founds the city rules it: the nearest citizen walks to the site and
+        // becomes its prince. No citizens to spare → no city.
+        var founder = citizenManager.PromoteNearestCitizen(civ, tile, NotableRole.Prince);
+        if (founder == null) return false;
+
+        var city = CreateCity(civ, tile, isCapital: false, governor: founder);
+        EventBus.Publish(new CityFoundedEvent(civ.Id, city.Name, founder.Name, tile));
+        return true;
+    }
+
+    private City CreateCity(Civilization civ, Vector2Int tile, bool isCapital, Notable governor)
+    {
+        var city = new City(_cities.Count, GenerateCityName(), tile, civ.Id, isCapital)
+        {
+            Governor = governor, // object initializer: sets properties right after the constructor runs
+        };
+        _cities.Add(city);
+
+        city.LoyaltyTarget = ComputeLoyaltyTarget(city, civ);
+        city.Loyalty       = city.LoyaltyTarget;
+
+        AssignDistricts(civ);
+        return city;
+    }
+
+    private void DestroyCity(City city)
+    {
+        city.IsDestroyed = true;
+        if (city.Governor != null) citizenManager.KillNotable(city.Governor);
+        EventBus.Publish(new CityLostEvent(city.CivId, city.Name));
+
+        // Its surviving tiles fall under the kingdom's remaining cities
+        var civ = civManager.GetCiv(city.CivId);
+        if (civ != null && !civ.IsCollapsed) AssignDistricts(civ);
+    }
+
+    // Re-districts a whole kingdom: every owned tile goes to its nearest city.
+    // O(tiles × cities) — only run when the set of cities changes, never per tick.
+    private void AssignDistricts(Civilization civ)
+    {
+        foreach (var pos in civ.Territory)
+        {
+            var info = worldMap.GetTile(pos);
+            if (info == null) continue;
+            var nearest = FindNearestCity(civ.Id, pos, out _); // `out _` discards the distance
+            info.CityId = nearest != null ? nearest.Id : -1;
+        }
+    }
+
+    private City FindNearestCity(int civId, Vector2Int tile, out float distance)
+    {
+        City best     = null;
+        int  bestSqr  = int.MaxValue;
+        foreach (var city in _cities)
+        {
+            if (city.IsDestroyed || city.CivId != civId) continue;
+            int sqr = (city.Tile - tile).sqrMagnitude;
+            if (sqr >= bestSqr) continue;
+            bestSqr = sqr;
+            best    = city;
+        }
+        distance = best != null ? Mathf.Sqrt(bestSqr) : float.MaxValue;
+        return best;
+    }
+
+    private static string GenerateCityName() =>
+        NamePrefixes[Random.Range(0, NamePrefixes.Length)] +
+        NameSuffixes[Random.Range(0, NameSuffixes.Length)];
+
+    // ── Loyalty ───────────────────────────────────────────────────────────────
+
+    // Called by CitizenManager for each citizen it processes during the loyalty sweep
+    public void ReportLoyaltySample(City city, int loyalty)
+    {
+        city.SampleCount++;
+        city.SampleLoyaltySum += loyalty;
+    }
+
+    // Called by CitizenManager when its time-sliced sweep has visited every citizen once.
+    // Folds the samples into city stats, refreshes targets, then resolves secessions.
+    public void CompleteLoyaltySweep()
+    {
+        List<City> seceding = null; // allocated only on the rare sweep where a city rebels
+
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            var city = _cities[i];
+            if (city.IsDestroyed) continue;
+
+            var civ = civManager.GetCiv(city.CivId);
+            if (civ == null || civ.IsCollapsed) continue;
+
+            city.Population = city.SampleCount;
+            // An empty city keeps its last average rather than snapping to 0
+            if (city.SampleCount > 0)
+                city.Loyalty = (float)city.SampleLoyaltySum / city.SampleCount;
+            city.SampleCount      = 0;
+            city.SampleLoyaltySum = 0;
+
+            // A prince who died is succeeded by a citizen of the city
+            if (!city.IsCapital && (city.Governor == null || !city.Governor.IsAlive))
+                city.Governor = citizenManager.PromoteNearestCitizen(civ, city.Tile, NotableRole.Prince);
+
+            city.LoyaltyTarget = ComputeLoyaltyTarget(city, civ);
+
+            // The capital never secedes (a disloyal capital would be a coup — not modelled yet)
+            if (city.IsCapital) { city.UnrestSweeps = 0; continue; }
+
+            // Unrest needs people: a freshly founded city with no residents yet can't be restless
+            city.UnrestSweeps = city.Population > 0 && city.Loyalty < settings.SecessionLoyaltyThreshold
+                ? city.UnrestSweeps + 1
+                : 0;
+
+            if (city.UnrestSweeps >= settings.SecessionUnrestSweeps && PrinceWouldRebel(city))
+                (seceding ??= new List<City>()).Add(city); // `??=` creates the list on first use
+        }
+
+        if (seceding == null) return;
+
+        // One secession per kingdom per sweep, so a kingdom can't shatter in a single tick
+        var splitThisSweep = new HashSet<int>();
+        foreach (var city in seceding)
+            if (splitThisSweep.Add(city.CivId)) // Add returns false if the id was already present
+                Secede(city);
+    }
+
+    private static bool PrinceWouldRebel(City city) =>
+        city.Governor != null && city.Governor.IsAlive &&
+        city.Governor.TraitAmbition > city.Governor.TraitFealty;
+
+    private float ComputeLoyaltyTarget(City city, Civilization civ)
+    {
+        float target = settings.LoyaltyBase;
+
+        target -= civ.Corruption * CorruptionWeight;
+        if (civ.FoodIncome < 0f)     target -= FaminePenalty;
+        if (civ.AtWarWith.Count > 0) target -= WarPenalty;
+
+        if (city.IsCapital)
+        {
+            target += CapitalBonus;
+        }
+        else
+        {
+            float distance = Vector2Int.Distance(city.Tile, civ.Capital);
+            target -= Mathf.Min(DistancePenaltyMax, distance * DistancePenaltyRate);
+
+            // A loyal prince steadies his city; an ambitious one stirs it up
+            if (city.Governor != null)
+                target += (city.Governor.TraitFealty - city.Governor.TraitAmbition) * PrinceInfluence;
+        }
+
+        return Mathf.Clamp(target, 0f, 100f);
+    }
+
+    // ── Secession ─────────────────────────────────────────────────────────────
+
+    // Spark Rebellion god power: the kingdom's least loyal non-capital city secedes now.
+    // Returns false (nothing happens) if the kingdom has no city other than its capital.
+    public bool ForceSecession(Civilization civ)
+    {
+        City target = null;
+        foreach (var city in _cities)
+        {
+            if (city.IsDestroyed || city.IsCapital || city.CivId != civ.Id) continue;
+            if (target == null || city.Loyalty < target.Loyalty) target = city;
+        }
+        if (target == null) return false;
+
+        // Divine agitation: sour the residents first so a believable share follows the prince
+        citizenManager.AdjustLoyalty(civ.Id, -SparkRebellionLoyaltyHit, target.Id);
+        return Secede(target);
+    }
+
+    private bool Secede(City city)
+    {
+        var parent = civManager.GetCiv(city.CivId);
+        if (parent == null || parent.IsCollapsed || city.IsCapital) return false;
+
+        // The district: every parent tile this city administers
+        var tiles = new List<Vector2Int>();
+        foreach (var pos in parent.Territory)
+            if (worldMap.GetTile(pos)?.CityId == city.Id) tiles.Add(pos);
+
+        // Nothing to take, or it would take everything the parent has
+        if (tiles.Count == 0 || tiles.Count >= parent.Territory.Count) return false;
+
+        var prince = city.Governor != null && city.Governor.IsAlive ? city.Governor : null;
+
+        // try/finally guarantees the flag is cleared even if something below throws —
+        // otherwise OnCivExpanded would ignore every future expansion.
+        Civilization rebel;
+        _secessionInProgress = true;
+        try
+        {
+            rebel = civManager.SpawnSecessionCiv(parent, city.Tile, tiles);
+        }
+        finally
+        {
+            _secessionInProgress = false;
+        }
+        if (rebel == null) return false;
+
+        // The city is now the capital of the new kingdom; its tiles keep CityId = city.Id
+        city.CivId        = rebel.Id;
+        city.IsCapital    = true;
+        city.Governor     = null; // capitals are governed by the civ's Leader
+        city.UnrestSweeps = 0;
+
+        // Residents choose sides: the disloyal follow the prince, the loyal stay with the
+        // old king (they're now standing on foreign land, so they walk home).
+        citizenManager.DefectCitizens(parent, rebel, DefectionThreshold);
+
+        if (prince != null) citizenManager.InstallLeader(rebel, prince);
+        else                citizenManager.PromoteLeader(rebel);
+
+        parent.Corruption     *= PostSecessionCorruption;
+        parent.CorruptionTicks = 0;
+
+        city.LoyaltyTarget = ComputeLoyaltyTarget(city, rebel);
+        city.Loyalty       = city.LoyaltyTarget;
+
+        EventBus.Publish(new CitySecededEvent(parent.Id, rebel.Id, city.Name, prince?.Name ?? ""));
+        EventBus.Publish(new RebellionEvent(parent.Id, rebel.Id));
+        return true;
+    }
+}

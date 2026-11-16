@@ -1,0 +1,43 @@
+using UnityEngine;
+
+// A settlement inside a kingdom. Plain C# class (not a MonoBehaviour) — created, owned
+// and mutated only by CitySystem; everything else treats it as read-only.
+//
+// Each owned tile of a kingdom is administered by that kingdom's nearest city
+// (TileInfo.CityId). The tiles a city administers are its "district"; the citizens
+// standing in the district are its residents.
+public class City
+{
+    public int        Id   { get; }   // index into CitySystem.Cities; never reused
+    public string     Name { get; }
+    public Vector2Int Tile { get; }
+
+    // `internal set` = writable only from this assembly's code; by convention only
+    // CitySystem writes these. A city changes CivId when it secedes with its prince.
+    public int  CivId       { get; internal set; }
+    public bool IsCapital   { get; internal set; }
+    public bool IsDestroyed { get; internal set; }
+
+    // The prince who runs the city. Null for a capital — the kingdom's Leader governs
+    // it directly (look that up with CitizenManager.GetLeader).
+    public Notable Governor { get; internal set; }
+
+    // Refreshed once per loyalty sweep (every CitizenBatchDivisor ticks)
+    public int   Population    { get; internal set; }
+    public float Loyalty       { get; internal set; } = 60f; // resident average, 0–100
+    public float LoyaltyTarget { get; internal set; } = 60f; // where conditions are pulling residents
+    public int   UnrestSweeps  { get; internal set; }        // consecutive sweeps below the secession threshold
+
+    // Running totals for the sweep in progress; folded into Population/Loyalty when it completes
+    internal int SampleCount;
+    internal int SampleLoyaltySum;
+
+    public City(int id, string name, Vector2Int tile, int civId, bool isCapital)
+    {
+        Id        = id;
+        Name      = name;
+        Tile      = tile;
+        CivId     = civId;
+        IsCapital = isCapital;
+    }
+}

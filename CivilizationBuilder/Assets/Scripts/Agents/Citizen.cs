@@ -19,6 +19,7 @@ public struct Citizen
     public float TraitAggression;      // [0,1] — influences state decisions and AI hooks
     public float TraitFaith;           // [0,1] — influences conversion events (Step C)
     public float TraitIndustriousness; // [0,1] — influences working/idle ratio
+    public byte  Loyalty;              // 0–100 loyalty to the current king; drifts toward the city's LoyaltyTarget
     public byte  State;                // cast to AgentState
     public bool  Alive;
 }

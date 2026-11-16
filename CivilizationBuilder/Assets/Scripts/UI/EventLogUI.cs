@@ -28,7 +28,9 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<LeaderDiedEvent>(OnLeaderDied);
         EventBus.Subscribe<CitizenPromotedEvent>(OnCitizenPromoted);
         EventBus.Subscribe<GodPowerUsedEvent>(OnGodPowerUsed);
-        EventBus.Subscribe<RebellionEvent>(OnRebellion);
+        EventBus.Subscribe<CityFoundedEvent>(OnCityFounded);
+        EventBus.Subscribe<CitySecededEvent>(OnCitySeceded);
+        EventBus.Subscribe<CityLostEvent>(OnCityLost);
     }
 
     private void OnDestroy()
@@ -41,7 +43,9 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<LeaderDiedEvent>(OnLeaderDied);
         EventBus.Unsubscribe<CitizenPromotedEvent>(OnCitizenPromoted);
         EventBus.Unsubscribe<GodPowerUsedEvent>(OnGodPowerUsed);
-        EventBus.Unsubscribe<RebellionEvent>(OnRebellion);
+        EventBus.Unsubscribe<CityFoundedEvent>(OnCityFounded);
+        EventBus.Unsubscribe<CitySecededEvent>(OnCitySeceded);
+        EventBus.Unsubscribe<CityLostEvent>(OnCityLost);
     }
 
     private void BuildUI()
@@ -126,6 +130,18 @@ public class EventLogUI : MonoBehaviour
         Log($"<color=#DDAAFF>God: {e.PowerName}</color> upon {target}");
     }
 
-    private void OnRebellion(RebellionEvent e) =>
-        Log($"<color=#FFCC44>Rebellion</color> tears through {CivName(e.OriginalCivId)}");
+    private void OnCityFounded(CityFoundedEvent e) =>
+        Log($"{e.FounderName} founds <color=#AADDFF>{e.CityName}</color> for {CivName(e.CivId)}");
+
+    // Replaces the old RebellionEvent line — a secession always publishes both events,
+    // and this one carries the city and prince names.
+    private void OnCitySeceded(CitySecededEvent e)
+    {
+        string who = string.IsNullOrEmpty(e.PrinceName) ? "The people" : $"Prince {e.PrinceName}";
+        Log($"<color=#FFCC44>{who} of {e.CityName}</color> breaks from {CivName(e.ParentCivId)} — " +
+            $"<color=#FFCC44>{CivName(e.NewCivId)}</color> is born");
+    }
+
+    private void OnCityLost(CityLostEvent e) =>
+        Log($"<color=#888888>{e.CityName}</color> falls — lost to {CivName(e.CivId)}");
 }

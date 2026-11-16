@@ -9,6 +9,11 @@ public class CitizenManager : MonoBehaviour
     [SerializeField] private GameSettings       settings;
     [SerializeField] private CivilizationManager civManager;
     [SerializeField] private WorldMap            worldMap; // tile ownership lookups for movement
+    [SerializeField] private CitySystem          citySystem; // loyalty targets + per-city aggregates
+
+    private const byte  StartingLoyalty      = 60;  // newborns and placed citizens: mildly loyal
+    private const byte  DefectorLoyalty      = 75;  // rebels start out keen on the king they chose
+    private const float PersonalLoyaltyBias  = 25f; // × (faith − aggression): the devout are easier to please
 
     // Flat array — all civs' citizens in one allocation, indexed by slot number.
     private Citizen[]  _citizens;
@@ -103,9 +108,67 @@ public class CitizenManager : MonoBehaviour
             ref Citizen c = ref _citizens[i];
             if (!c.Alive) continue;
             UpdateCitizenState(ref c, (uint)e.TickCount);
+            UpdateLoyalty(ref c);
         }
-        // Wrap cursor — each full cycle visits every citizen once.
-        _batchCursor = (end >= settings.MaxCitizens) ? 0 : end;
+
+        // Wrap cursor — each full cycle ("sweep") visits every citizen once.
+        if (end >= settings.MaxCitizens)
+        {
+            _batchCursor = 0;
+            // Every citizen has now reported a loyalty sample: let CitySystem fold them into
+            // city averages and resolve any secessions. Runs after the loop above, so it is
+            // safe for it to change citizens' allegiance.
+            if (citySystem != null) citySystem.CompleteLoyaltySweep();
+        }
+        else
+        {
+            _batchCursor = end;
+        }
+    }
+
+    // Moves one citizen's loyalty a step toward what their city's conditions justify,
+    // then reports it so the city can average its residents.
+    private void UpdateLoyalty(ref Citizen c)
+    {
+        if (citySystem == null) return;
+
+        // Citizens standing outside any district (e.g. stranded) keep their loyalty as-is
+        var city = citySystem.GetCityAt(new Vector2Int(c.TileX, c.TileY), c.CivId);
+        if (city == null) return;
+
+        // Same conditions, different people: the faithful forgive more, the aggressive less
+        float target = city.LoyaltyTarget + (c.TraitFaith - c.TraitAggression) * PersonalLoyaltyBias;
+        target = Mathf.Clamp(target, 0f, 100f);
+
+        // MoveTowards changes the value by at most the given step — loyalty has inertia
+        float next = Mathf.MoveTowards(c.Loyalty, target, settings.LoyaltyDriftPerSweep);
+        c.Loyalty  = (byte)Mathf.RoundToInt(next);
+
+        citySystem.ReportLoyaltySample(city, c.Loyalty);
+    }
+
+    // Shifts loyalty for a civ's citizens at once (god powers). Pass cityId to affect only
+    // the residents of one city; the default -1 means the whole civ.
+    public void AdjustLoyalty(int civId, int delta, int cityId = -1)
+    {
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != civId) continue;
+            if (cityId >= 0 && worldMap.GetTile(new Vector2Int(c.TileX, c.TileY))?.CityId != cityId) continue;
+            c.Loyalty = (byte)Mathf.Clamp(c.Loyalty + delta, 0, 100);
+        }
+    }
+
+    // A new king is an unknown quantity: everyone's opinion moves halfway back to neutral
+    private void SoftenLoyalty(int civId)
+    {
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (c.Alive && c.CivId == civId)
+                c.Loyalty = (byte)((c.Loyalty + 50) / 2);
+        }
     }
 
     private void UpdateCitizenState(ref Citizen c, uint tick)
@@ -350,7 +413,8 @@ public class CitizenManager : MonoBehaviour
     }
 
     // Crowns a leader drawn from the civ's own citizens and records them as current.
-    // Public so CivilizationManager can give rebel civs a leader after a civil war.
+    // Public so CivPlacementController can crown a placed kingdom's founder, and CitySystem
+    // can crown a leader for a seceding city whose prince is dead.
     public void PromoteLeader(Civilization civ)
     {
         var leader = CreateLeaderForCiv(civ.Id);
@@ -360,41 +424,110 @@ public class CitizenManager : MonoBehaviour
         EventBus.Publish(new CitizenPromotedEvent(civ.Id, leader.Name, "Leader"));
     }
 
-    // Moves count citizens between civs in place — same slots, new allegiance.
-    // Used by civil wars so the rebel population comes out of the parent, not thin air.
-    public void TransferCitizens(Civilization from, Civilization to, int count)
+    // Makes an existing notable (a seceding prince) the leader of a civ — same person,
+    // new allegiance and title. Used instead of PromoteLeader when the leader already exists.
+    public void InstallLeader(Civilization civ, Notable notable)
     {
-        int moved = 0;
+        notable.CivId = civ.Id;
+        notable.Role  = NotableRole.Leader;
 
-        // Pass 1: the people already living on the seceding land defect first — they
-        // simply change allegiance where they stand.
-        for (int i = 0; i < _slotHighWater && moved < count; i++)
+        int index = _notables.IndexOf(notable);
+        if (index < 0)
+        {
+            index = _notables.Count;
+            _notables.Add(notable);
+        }
+        _leaderIndex[civ.Id] = index;
+
+        EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, "Leader"));
+    }
+
+    // Promotes the living citizen of civ nearest to tile into a named Notable and moves
+    // them onto that tile. Used to found cities (the founder becomes the prince) and to
+    // replace a dead prince. Returns null if the civ has no living citizens.
+    public Notable PromoteNearestCitizen(Civilization civ, Vector2Int tile, NotableRole role)
+    {
+        int best     = -1;
+        int bestDist = int.MaxValue;
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != civ.Id) continue;
+            int dist = (new Vector2Int(c.TileX, c.TileY) - tile).sqrMagnitude;
+            if (dist >= bestDist) continue;
+            bestDist = dist;
+            best     = i;
+        }
+        if (best < 0) return null;
+
+        // Prev is left alone, so the renderer shows them travelling to the site this tick
+        PlaceOnTile(ref _citizens[best], tile, _citizens[best].Seed);
+
+        var notable = CreateNotableFromCitizen(best, civ.Id, role);
+        _notables.Add(notable);
+        EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, role.ToString()));
+        return notable;
+    }
+
+    // A city has seceded: `to` now owns its district. Residents (citizens of `from`
+    // standing on that land) choose sides — those with loyalty below the threshold join
+    // the new civ where they stand; the rest stay with `from` and, now on foreign soil,
+    // are walked home by MoveCitizen's stranded check. Returns how many defected.
+    public int DefectCitizens(Civilization from, Civilization to, int loyaltyThreshold)
+    {
+        _civPopulations.TryGetValue(from.Id, out int fromPop);
+        int limit     = Mathf.Max(0, fromPop - 1); // the old kingdom always keeps at least one citizen
+        int residents = 0;
+        int moved     = 0;
+
+        // Pass 1: the disloyal residents defect
+        for (int i = 0; i < _slotHighWater; i++)
         {
             ref Citizen c = ref _citizens[i];
             if (!c.Alive || c.CivId != from.Id) continue;
             if (!IsOwnedBy(new Vector2Int(c.TileX, c.TileY), to.Id)) continue;
-            c.CivId = to.Id;
+            residents++;
+            if (c.Loyalty >= loyaltyThreshold || moved >= limit) continue;
+            Defect(ref c, to);
             moved++;
         }
 
-        // Pass 2: not enough residents — anyone else makes up the numbers. They keep their
-        // position; MoveCitizen sees them as stranded and walks them to the new civ's land.
-        for (int i = 0; i < _slotHighWater && moved < count; i++)
+        // Pass 2: a new kingdom needs people. If too few chose the prince, the remaining
+        // residents are swept along until at least a quarter of them (minimum one) have joined.
+        int minimum = Mathf.Min(limit, Mathf.Max(1, residents / 4));
+        for (int i = 0; i < _slotHighWater && moved < minimum; i++)
         {
             ref Citizen c = ref _citizens[i];
             if (!c.Alive || c.CivId != from.Id) continue;
-            c.CivId = to.Id;
+            if (!IsOwnedBy(new Vector2Int(c.TileX, c.TileY), to.Id)) continue;
+            Defect(ref c, to);
             moved++;
         }
 
-        _civPopulations.TryGetValue(from.Id, out int fromPop);
-        _civPopulations.TryGetValue(to.Id,   out int toPop);
+        // Pass 3: the district was empty — take anyone, so the new kingdom isn't born with
+        // zero citizens. They keep their position and walk over as stranded citizens.
+        for (int i = 0; i < _slotHighWater && moved < minimum; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != from.Id) continue;
+            Defect(ref c, to);
+            moved++;
+        }
+
+        _civPopulations.TryGetValue(to.Id, out int toPop);
         _civPopulations[from.Id] = Mathf.Max(0, fromPop - moved);
         _civPopulations[to.Id]   = toPop + moved;
 
         // Write through the setters so PeakPopulation stays correct on the rebel side
         from.Population = _civPopulations[from.Id];
         to.Population   = _civPopulations[to.Id];
+        return moved;
+    }
+
+    private static void Defect(ref Citizen c, Civilization to)
+    {
+        c.CivId   = to.Id;
+        c.Loyalty = DefectorLoyalty;
     }
 
     // ── Spawning / killing ────────────────────────────────────────────────────
@@ -430,6 +563,7 @@ public class CitizenManager : MonoBehaviour
             TraitAggression      = (Hash(seed ^ 1u) & 0xFFFF) / 65535f,
             TraitFaith           = (Hash(seed ^ 2u) & 0xFFFF) / 65535f,
             TraitIndustriousness = (Hash(seed ^ 3u) & 0xFFFF) / 65535f,
+            Loyalty              = StartingLoyalty,
             State                = (byte)AgentState.Idle,
             Alive                = true,
         };
@@ -497,6 +631,7 @@ public class CitizenManager : MonoBehaviour
             var successor = CreateNotableFromCitizen(i, civId, NotableRole.Leader);
             _leaderIndex[civId] = _notables.Count;
             _notables.Add(successor);
+            SoftenLoyalty(civId); // loyalty was to the old king; the new one starts nearer neutral
 
             EventBus.Publish(new LeaderDiedEvent(civId, deadLeaderName, successor.Name));
             EventBus.Publish(new CitizenPromotedEvent(civId, successor.Name, "Leader"));
@@ -525,7 +660,12 @@ public class CitizenManager : MonoBehaviour
         ref Citizen c = ref _citizens[slot];
         // TraitCourage doesn't exist on Citizen (not needed for autonomy) — derive it from seed.
         float courage = (Hash(c.Seed ^ 4u) & 0xFFFF) / 65535f;
-        return new Notable(GenerateName(c.Seed), civId, role, c.TraitAggression, courage, c.TraitFaith);
+        // Ambition and fealty only matter for princes, but are derived for everyone so any
+        // notable can be reconstructed from the citizen's seed alone.
+        float ambition = (Hash(c.Seed ^ 6u) & 0xFFFF) / 65535f;
+        float fealty   = (Hash(c.Seed ^ 7u) & 0xFFFF) / 65535f;
+        return new Notable(GenerateName(c.Seed), civId, role, c.TraitAggression, courage, c.TraitFaith,
+                           ambition, fealty);
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@
 
 - **What it is:** Idle civilization simulator — multiple AI-controlled civilizations rise and fall on a procedurally generated archipelago world
 - **Player role:** Pure god figure. No player-owned civ. God powers (Bless Harvest, Call Drought, Incite War, Spark Rebellion, Broker Peace, Smite) are free and unlimited — no energy or cooldowns
-- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Sustained corruption (≥75 for 15 ticks) triggers a civil war instead — the periphery secedes as a new AI civ with ~25% of the tiles and citizens
+- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Kingdoms contain cities, each run by a prince; every citizen has a loyalty value toward the king. A non-capital city in sustained unrest whose prince is more ambitious than loyal secedes as a new AI civ with the prince as king — disloyal residents join him, loyal ones walk back. The old corruption-timer civil war is gone; corruption now only lowers loyalty
 - **Tech stack:** Unity 6.3 LTS, C#, 2D URP, Unity Tilemap
 
 ## Unity Project Location
@@ -58,6 +58,11 @@ Agents/
   CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv; per-tick citizen movement
   CitizenRenderer.cs      ← Draws every citizen as a dot in one shared mesh (LateUpdate, read-only)
 
+Cities/
+  City.cs                 ← Plain data class: tile, owning civ, governor (prince), loyalty aggregates
+  CitySystem.cs           ← Only class that creates/mutates cities: founding, districts, loyalty targets, secession
+  CityRenderer.cs         ← One SpriteRenderer marker per city (gold = capital), polled in LateUpdate
+
 Resources/
   ResourceSystem.cs       ← Per-tick resource income; writes GrowthBuffer
 
@@ -66,12 +71,12 @@ Eras/
   EraSystem.cs            ← Advancement + sets Stone Age on NewCivSpawnedEvent
 
 Collapse/
-  CollapseSystem.cs       ← Famine + corruption + conquest collapse paths
+  CollapseSystem.cs       ← Extinction check + TriggerCollapse (conquest calls it); no civil-war logic
   DisasterSystem.cs       ← Famine / Plague / Flood
 
 GodPowers/
   GodPowerDefinition.cs   ← ScriptableObject (6 power assets)
-  GodPowerSystem.cs       ← Power execution; SparkRebellion spawns a real rebel civ
+  GodPowerSystem.cs       ← Power execution; SparkRebellion forces the least loyal non-capital city to secede
   MapInputHandler.cs      ← Click → civ selection; yields while placement mode active
   CivPlacementController.cs ← Citizen placement clicks (radius = GameSettings.PlacementRadius)
 
@@ -99,6 +104,7 @@ GameSettings   ← Single GameSettings asset
 - **WorldSystem**: all simulation systems + `MapInputHandler` + `CivPlacementController`
 - **WorldMapController**: standalone GameObject for camera/hover
 - **CitizenRenderer**: standalone GameObject (MeshFilter + MeshRenderer + `CitizenRenderer`), sorting order 3
+- **CityRenderer**: standalone GameObject (`CityRenderer`), markers at sorting order 4; `CitySystem` itself lives on WorldSystem
 - **Canvas**: five panels + **Dock** (`DockController` hides/shows panels via CanvasGroup and positions them)
 
 The target layout and the list of wiring steps still outstanding live in `resume.md` and `Docs/scene-wiring-checklist.md` — the saved scene currently lags the code.

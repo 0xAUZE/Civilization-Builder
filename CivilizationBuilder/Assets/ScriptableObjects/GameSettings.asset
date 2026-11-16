@@ -16,12 +16,25 @@ MonoBehaviour:
   MapHeight: 60
   MinIslandCount: 3
   MinIslandTileCount: 25
+  PopulationGrowthRate: 0.05
   StartingCivCount: 3
   StartingPopulation: 100
-  CollapsePopulationRatio: 0.2
+  PlacementRadius: 5
   FamineTolerance: 10
   CorruptionTolerance: 15
   CorruptionThreshold: 75
-  RebellionCivilWarThreshold: 80
-  DivineEnergyPerTick: 1
-  MaxDivineEnergy: 100
+  CorruptionGrowthRate: 0.1
+  CityFoundingDistance: 6
+  CityMinPopulation: 40
+  LoyaltyBase: 70
+  LoyaltyDriftPerSweep: 5
+  SecessionLoyaltyThreshold: 30
+  SecessionUnrestSweeps: 5
+  DisasterChancePerTick: 0.005
+  DisasterFamineDuration: 20
+  DisasterFoodModifier: 0.3
+  WarDeclarationRatio: 1.5
+  MaxCitizens: 10000
+  CitizenBatchDivisor: 10
+  CitizenMoveChance: 0.35
+  CitizenDotSize: 0.25

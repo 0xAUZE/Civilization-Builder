@@ -9,7 +9,13 @@ public class GodPowerSystem : MonoBehaviour
     [SerializeField] private CivilizationManager  civManager;
     [SerializeField] private WorldMap             worldMap;
     [SerializeField] private CitizenManager       citizenManager;
+    [SerializeField] private CitySystem           citySystem;
     [SerializeField] private GodPowerDefinition[] godPowers; // assign 6 assets in Inspector order
+
+    // Immediate loyalty swing (points, 0–100 scale) each power causes among the civ's citizens
+    private const int BlessLoyaltyGain  = 15;
+    private const int DroughtLoyaltyHit = 10;
+    private const int SmiteLoyaltyHit   = 10;
 
     public int SelectedCivId { get; private set; } = -1;
     public int PowerCount    => godPowers?.Length ?? 0;
@@ -93,6 +99,7 @@ public class GodPowerSystem : MonoBehaviour
         civ.FoodModifier = 2f;
         int dur = godPowers[0].EffectDurationTicks;
         if (dur > 0) _foodModifierTicks[civ.Id] = dur;
+        citizenManager.AdjustLoyalty(civ.Id, BlessLoyaltyGain); // a blessed harvest endears the king
     }
 
     private void CallDrought(Civilization civ)
@@ -100,6 +107,7 @@ public class GodPowerSystem : MonoBehaviour
         civ.FoodModifier = 0.1f;
         int dur = godPowers[1].EffectDurationTicks;
         if (dur > 0) _foodModifierTicks[civ.Id] = dur;
+        citizenManager.AdjustLoyalty(civ.Id, -DroughtLoyaltyHit); // the people blame the king
     }
 
     private void InciteWar(Civilization civ)
@@ -118,10 +126,10 @@ public class GodPowerSystem : MonoBehaviour
 
     private void SparkRebellion(Civilization civ)
     {
-        // Same split corruption triggers automatically — the god just forces it now.
-        // TriggerCivilWar handles tiles, citizen defection, and the RebellionEvent;
-        // it returns null (no-op) if the civ is too small to divide.
-        civManager.TriggerCivilWar(civ);
+        // Forces the kingdom's least loyal non-capital city to secede under its prince —
+        // the same split that sustained unrest causes on its own. Fizzles (returns false)
+        // if the kingdom has no city besides its capital.
+        citySystem.ForceSecession(civ);
     }
 
     private void BrokerPeace(Civilization civ)
@@ -142,6 +150,7 @@ public class GodPowerSystem : MonoBehaviour
 
         int killCount = Mathf.Max(1, civ.Population / 4);
         citizenManager.KillCitizens(civ, killCount);
+        citizenManager.AdjustLoyalty(civ.Id, -SmiteLoyaltyHit); // survivors lose faith in the crown
     }
 
     // ── Event handlers ────────────────────────────────────────────────────────

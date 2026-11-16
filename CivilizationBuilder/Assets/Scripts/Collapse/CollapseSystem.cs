@@ -3,8 +3,8 @@ using UnityEngine;
 
 // Evaluates each active civ every tick. Only two things fully destroy a civ:
 // extinction (zero citizens — checked here) and conquest (capital captured —
-// CivAI calls TriggerCollapse directly). Sustained critical corruption no longer
-// collapses a civ; it fragments it via a civil war instead.
+// CivAI calls TriggerCollapse directly). Corruption never collapses a civ; it erodes
+// citizen loyalty, and disloyal cities secede under their princes (see CitySystem).
 public class CollapseSystem : MonoBehaviour
 {
     [SerializeField] private GameSettings settings;
@@ -24,28 +24,12 @@ public class CollapseSystem : MonoBehaviour
 
     private void OnTick(TickEvent e)
     {
-        // Snapshot ActiveCivs to a list — civil war / collapse modifies the collection mid-loop
+        // Snapshot ActiveCivs to a list — collapse modifies the collection mid-loop
         foreach (var civ in new List<Civilization>(civManager.ActiveCivs))
-        {
-            CheckCivilWar(civ);
             CheckExtinction(civ);
-        }
     }
 
     // ── Per-tick checks ───────────────────────────────────────────────────────
-
-    // Corruption held at/above CorruptionThreshold for CorruptionTolerance ticks
-    // fragments the civ: the periphery secedes as a new AI civ (see TriggerCivilWar).
-    private void CheckCivilWar(Civilization civ)
-    {
-        if (civ.IsCollapsed) return;
-        if (civ.CorruptionTicks <= settings.CorruptionTolerance) return;
-
-        // Re-arm the tolerance window even if the split is refused (civ too small
-        // to divide) so we don't retry every tick while corruption sits at the cap.
-        civ.CorruptionTicks = 0;
-        civManager.TriggerCivilWar(civ);
-    }
 
     // Famine no longer collapses a civ directly — starvation kills one citizen per
     // tick (CitizenManager) until the population hits zero and lands here.

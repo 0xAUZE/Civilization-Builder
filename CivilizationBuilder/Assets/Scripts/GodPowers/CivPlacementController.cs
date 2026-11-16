@@ -58,7 +58,14 @@ public class CivPlacementController : MonoBehaviour
         // Nothing in range — spawn a new kingdom here, then seat the first citizen
         var newCiv = civManager.SpawnNewCiv(tilePos);
         if (newCiv != null)
+        {
             citizenManager.AddCitizen(newCiv, tilePos);
+            // The founding citizen becomes the leader. Without this a placed kingdom had
+            // no leader at all (only rebel civs were crowned), so Smite's leader kill and
+            // Plague silently did nothing to it. Must come after AddCitizen: PromoteLeader
+            // draws the leader from the civ's living citizens.
+            citizenManager.PromoteLeader(newCiv);
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
