@@ -99,7 +99,10 @@ public class CivInfoPanel : MonoBehaviour
             $"Era:         {civ.CurrentEra?.EraName ?? "?"}\n" +
             $"Leader:      {leaderName}\n" +
             $"Pop:         {civ.Population:N0}  (peak {civ.PeakPopulation:N0})\n" +
-            $"Food:        +{civ.FoodIncome:F1}  Gold: +{civ.GoldIncome:F1}\n" +
+            // Net food with an explicit sign ("+0.0;-0.0" = positive format;negative format),
+            // followed by the grown/eaten breakdown that produces it
+            $"Food:        {civ.FoodIncome:+0.0;-0.0}  (grown {civ.FoodProduction:F1}, eaten {civ.FoodUpkeep:F1})\n" +
+            $"Gold:        +{civ.GoldIncome:F1}\n" +
             $"Science:     +{civ.ScienceIncome:F1}  Prod: +{civ.ProductionIncome:F1}\n" +
             $"Corruption:  {corruption}\n" +
             $"{warLine}" +

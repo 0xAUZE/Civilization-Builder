@@ -431,9 +431,24 @@ public class CitizenManager : MonoBehaviour
                 SpawnCitizens(civ, births);
             }
 
-            // Starvation: kill one citizen per tick after tolerance is exceeded.
+            // Starvation: once tolerance is exceeded, a share of the citizens the land
+            // cannot feed dies each tick (at least one), so big shortfalls shrink fast.
             if (civ.FamineTicks > settings.FamineTolerance)
-                KillOneCitizen(civ);
+            {
+                // How many citizens the food deficit leaves unfed. Guard the divide:
+                // with FoodPerCitizen <= 0 nobody eats, so fall back to one death.
+                float unfed = settings.FoodPerCitizen > 0f
+                    ? -civ.FoodIncome / settings.FoodPerCitizen
+                    : 1f;
+
+                // CeilToInt rounds up, so any shortfall at all costs at least one life
+                int deaths = Mathf.Max(1, Mathf.CeilToInt(unfed * settings.StarvationDeathShare));
+                deaths     = Mathf.Min(deaths, civ.Population);
+
+                // Stop early if the civ dies out — CollapseSystem handles extinction next tick
+                for (int d = 0; d < deaths && civ.Population > 0; d++)
+                    KillOneCitizen(civ);
+            }
         }
     }
 
@@ -647,8 +662,9 @@ public class CitizenManager : MonoBehaviour
 
     private void KillOneCitizen(Civilization civ)
     {
-        // Linear scan is acceptable here: called at most once per civ per tick,
-        // and 10k iterations take < 0.1ms (confirmed by spike results).
+        // Linear scan: 10k iterations take < 0.1ms (confirmed by spike results). Starvation
+        // can now call this several times per civ per tick, so a heavy famine costs
+        // deaths × MaxCitizens — acceptable for now, but a candidate for a batched kill.
         for (int i = 0; i < settings.MaxCitizens; i++)
         {
             ref Citizen c = ref _citizens[i];

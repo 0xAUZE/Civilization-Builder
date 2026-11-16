@@ -18,7 +18,7 @@ public class CivAI
                      CitizenManager citizenManager)
     {
         // 0. Relocate — a kingdom founded on a foodless mountain moves down to lower ground.
-        // Checked before Stabilize: a stranded civ is starving, so it would never get past it.
+        // Checked first: moving is a stranded civ's only real fix, so it beats war and expansion.
         if (RelocationStrategy.IsStranded(Civ, worldMap))
         {
             var site = RelocationStrategy.FindSite(Civ, worldMap, settings.RelocationSearchRadius);
@@ -36,17 +36,16 @@ public class CivAI
             // No site — fall through and carry on as usual
         }
 
-        // 1. Stabilize — starvation overrides all other priorities
-        if (Civ.FoodIncome < 0f) return;
+        // No "stop when starving" step: a hungry kingdom keeps expanding to reach more farmland.
 
-        // 2. War actions — attack current enemies; war consumes the full tick budget
+        // 1. War actions — attack current enemies; war consumes the full tick budget
         if (Civ.AtWarWith.Count > 0)
         {
             ExecuteWarActions(worldMap, civManager, collapseSystem);
             return;
         }
 
-        // 3. Expand into unclaimed land
+        // 2. Expand into unclaimed land
         var expansionTarget = ExpansionStrategy.BestTarget(Civ, worldMap);
         if (expansionTarget.HasValue)
         {
@@ -56,7 +55,7 @@ public class CivAI
             return; // used the action — skip war evaluation this tick
         }
 
-        // 4. Declare war if expansion is impossible and a weak neighbor exists.
+        // 3. Declare war if expansion is impossible and a weak neighbor exists.
         // Aggressive leaders (TraitAggression → 1) lower the required strength ratio;
         // peaceful leaders (TraitAggression → 0) raise it. Neutral leader (0.5) = base ratio.
         var   leader         = citizenManager?.GetLeader(Civ.Id);

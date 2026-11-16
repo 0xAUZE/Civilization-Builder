@@ -66,7 +66,7 @@ Cities/
   CityRenderer.cs         ← One SpriteRenderer marker per city (gold = capital), polled in LateUpdate
 
 Resources/
-  ResourceSystem.cs       ← Per-tick resource income (scaled by job staffing); writes GrowthBuffer
+  ResourceSystem.cs       ← Per-tick resource income (scaled by job staffing) minus food upkeep; writes GrowthBuffer
 
 Eras/
   EraDefinition.cs        ← ScriptableObject (Stone Age, Bronze Age assets exist)
@@ -109,7 +109,7 @@ GameSettings   ← Single GameSettings asset
 - **CityRenderer**: standalone GameObject (`CityRenderer`), markers at sorting order 4; `CitySystem` itself lives on WorldSystem
 - **Canvas**: five panels + **Dock** (`DockController` hides/shows panels via CanvasGroup and positions them)
 
-The target layout and the list of wiring steps still outstanding live in `resume.md` and `Docs/scene-wiring-checklist.md` — the saved scene currently lags the code.
+The scene matches the code as of 2026-11-15. `Docs/scene-wiring-checklist.md` is kept as a record of how it was wired.
 
 ## World Generation Algorithm
 
@@ -149,4 +149,4 @@ Current work state and next steps: see `resume.md`.
 - **`GameSettings.asset` stores every field explicitly** — changing a default in `GameSettings.cs` does not change the asset. Tune values on the asset (Inspector), not in code.
 - **Play mode freezes while the Editor is unfocused** (`Application.runInBackground` is false). When testing through the Unity MCP server, set it to true at runtime first.
 - **`Docs/Assembly-CSharp/` is third-party reference source** (git-ignored). Read it for ideas only; never copy code from it into the project.
-- **The saved scene lags the code** — several post-MVP components are written but not yet attached/wired in `GameManager.unity`. See `Docs/scene-wiring-checklist.md` before debugging "missing" features.
+- **Food income is net** — `Civilization.FoodIncome` is harvest minus upkeep (`GameSettings.FoodPerCitizen` × population) and can be negative. Use `FoodProduction` for the gross figure.

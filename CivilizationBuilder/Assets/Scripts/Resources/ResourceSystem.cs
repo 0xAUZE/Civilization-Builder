@@ -1,8 +1,9 @@
 using UnityEngine;
 
 // Per-tick resource accumulation for all civs.
-// Reads TerrainData yields from every owned tile, updates Civilization.Resources,
-// and drives food → population growth/decline. Publishes ResourcesTickedEvent
+// Reads TerrainData yields from every owned tile, subtracts what the population eats
+// (food upkeep), updates Civilization.Resources, and drives NET food → population
+// growth/decline. Publishes ResourcesTickedEvent
 // after all civs are processed so UI always reads fresh data.
 public class ResourceSystem : MonoBehaviour
 {
@@ -57,33 +58,48 @@ public class ResourceSystem : MonoBehaviour
         // Apply disaster or god-power food modifier before anything downstream reads the yield.
         food *= civ.FoodModifier;
 
+        // Every citizen eats each tick. Net food is what is left after feeding everyone —
+        // negative when the land can no longer feed the population.
+        float upkeep  = civ.Population * settings.FoodPerCitizen;
+        float netFood = food - upkeep;
+
         // Military strength: land held plus the soldiers under arms — war checks always see fresh values
         civ.MilitaryStrength = civ.Territory.Count
                              + civ.JobCounts[(int)CitizenJob.Soldier] * settings.StrengthPerSoldier;
 
         // Cache per-tick income so UI and god powers can read without recalculating
-        civ.FoodIncome       = food;
+        civ.FoodProduction   = food;
+        civ.FoodUpkeep       = upkeep;
+        civ.FoodIncome       = netFood; // net — can be negative
         civ.GoldIncome       = gold;
         civ.ProductionIncome = production;
         civ.ScienceIncome    = science;
 
-        // Accumulate into resource bank; Science bucket consumed by EraSystem in Phase 5
-        civ.Resources[ResourceType.Food]       += food;
+        // Accumulate into resource bank; Science bucket consumed by EraSystem in Phase 5.
+        // The food bank is clamped at zero so a starving civ never shows negative stores.
+        // It does not buffer famine: starvation is driven by net income, not the bank.
+        civ.Resources[ResourceType.Food]        = Mathf.Max(0f, civ.Resources[ResourceType.Food] + netFood);
         civ.Resources[ResourceType.Gold]       += gold;
         civ.Resources[ResourceType.Production] += production;
         civ.Resources[ResourceType.Science]    += science;
 
-        // Accumulate food into the growth buffer; CitizenManager flushes it into actual births
-        // via ResourcesTickedEvent so population changes go through the agent layer.
-        if (food > 0f)
+        // Accumulate surplus (net) food into the growth buffer; CitizenManager flushes it into
+        // actual births via ResourcesTickedEvent so population changes go through the agent layer.
+        if (netFood > 0f)
         {
-            civ.GrowthBuffer += food * settings.PopulationGrowthRate;
+            civ.GrowthBuffer += netFood * settings.PopulationGrowthRate;
             civ.FamineTicks   = 0;
+        }
+        else if (netFood < 0f)
+        {
+            // CitizenManager starts killing the unfed once FamineTolerance is exceeded —
+            // a share of the shortfall each tick (StarvationDeathShare), at least one citizen.
+            civ.FamineTicks++;
         }
         else
         {
-            // CitizenManager kills one citizen per tick once FamineTolerance is exceeded.
-            civ.FamineTicks++;
+            // Exactly break-even: everyone is fed, but there is no surplus to grow on
+            civ.FamineTicks = 0;
         }
 
         // Corruption grows when territory outpaces gold income (administrative overreach).

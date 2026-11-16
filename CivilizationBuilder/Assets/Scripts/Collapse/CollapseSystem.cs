@@ -31,8 +31,8 @@ public class CollapseSystem : MonoBehaviour
 
     // ── Per-tick checks ───────────────────────────────────────────────────────
 
-    // Famine no longer collapses a civ directly — starvation kills one citizen per
-    // tick (CitizenManager) until the population hits zero and lands here.
+    // Famine no longer collapses a civ directly — starvation kills a share of the
+    // unfed citizens each tick (CitizenManager) until the population hits zero and lands here.
     private void CheckExtinction(Civilization civ)
     {
         if (civ.IsCollapsed) return;

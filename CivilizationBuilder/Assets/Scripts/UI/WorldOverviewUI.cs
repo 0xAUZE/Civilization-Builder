@@ -77,9 +77,11 @@ public class WorldOverviewUI : MonoBehaviour
             else
             {
                 _labels[i].color = civ.Color;
+                // Food is net income and can be negative: "+0.0;-0.0" is a custom format with a
+                // positive section and a negative section, so the sign is always shown correctly
                 _labels[i].text  =
                     $"{civ.Name} [{civ.CurrentEra?.EraName ?? "?"}]   Pop {civ.Population:N0}" +
-                    $"   Food +{civ.FoodIncome:F1}   Gold +{civ.GoldIncome:F1}" +
+                    $"   Food {civ.FoodIncome:+0.0;-0.0}   Gold +{civ.GoldIncome:F1}" +
                     $"   Sci +{civ.ScienceIncome:F1}";
             }
         }

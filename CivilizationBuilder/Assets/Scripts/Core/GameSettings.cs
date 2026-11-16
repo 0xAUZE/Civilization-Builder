@@ -15,6 +15,10 @@ public class GameSettings : ScriptableObject
     [Header("Resources")]
     [Tooltip("Population gained per unit of food income per tick")]
     public float PopulationGrowthRate = 0.05f;
+    [Tooltip("Food each citizen eats per tick; a kingdom's net food income is its harvest minus this × population")]
+    public float FoodPerCitizen = 0.1f;
+    [Tooltip("Once FamineTolerance is exceeded, this share of the citizens the land cannot feed dies each tick (minimum one)")]
+    [Range(0f, 1f)] public float StarvationDeathShare = 0.1f;
 
     [Header("Civilization")]
     public int StartingCivCount = 3;
@@ -27,7 +31,7 @@ public class GameSettings : ScriptableObject
     public int RelocationSearchRadius = 25;
 
     [Header("Corruption")]
-    public int   FamineTolerance      = 10;   // ticks with negative food before starvation deaths begin
+    public int   FamineTolerance      = 10;   // consecutive ticks of negative net food before starvation deaths begin
     public int   CorruptionTolerance  = 15;   // UNUSED since city secession replaced the corruption civil war
     public float CorruptionThreshold  = 75f;  // only feeds Civilization.CorruptionTicks now
     public float CorruptionGrowthRate = 0.1f; // corruption gained per (territory − goldIncome) per tick

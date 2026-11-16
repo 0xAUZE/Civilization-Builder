@@ -42,7 +42,9 @@ public class Civilization
     public float FoodModifier { get; set; } = 1f;
 
     // Per-tick income rates, cached here so UI and god powers don't recalculate
-    public float FoodIncome       { get; set; }
+    public float FoodProduction   { get; set; } // gross food grown this tick (after staffing and FoodModifier)
+    public float FoodUpkeep       { get; set; } // food eaten this tick (Population × FoodPerCitizen)
+    public float FoodIncome       { get; set; } // NET food: FoodProduction − FoodUpkeep; negative = starving
     public float GoldIncome       { get; set; }
     public float ProductionIncome { get; set; }
     public float ScienceIncome    { get; set; }
