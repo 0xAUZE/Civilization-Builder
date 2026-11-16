@@ -19,11 +19,13 @@ public class WorldRenderer : MonoBehaviour
     private void Awake()
     {
         EventBus.Subscribe<CivExpandedEvent>(OnCivExpanded);
+        EventBus.Subscribe<CivTileLostEvent>(OnCivTileLost);
     }
 
     private void OnDestroy()
     {
         EventBus.Unsubscribe<CivExpandedEvent>(OnCivExpanded);
+        EventBus.Unsubscribe<CivTileLostEvent>(OnCivTileLost);
     }
 
     // Paints the entire terrain layer from WorldMap data.
@@ -77,6 +79,9 @@ public class WorldRenderer : MonoBehaviour
         if (civ == null) return;
         PaintTerritoryTile(e.Tile, e.CivId, civ.Color);
     }
+
+    // A civ abandoned the tile and nobody took it — remove its colour
+    private void OnCivTileLost(CivTileLostEvent e) => ClearTerritoryTile(e.Tile);
 
     private void PaintTerritoryTile(Vector2Int pos, int civId, Color civColor)
     {

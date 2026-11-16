@@ -22,6 +22,10 @@ public class GameSettings : ScriptableObject
     [Tooltip("Placement clicks within this many tiles of a kingdom's capital add a citizen to it; farther clicks found a new kingdom")]
     public float PlacementRadius = 5f;
 
+    [Header("Relocation")]
+    [Tooltip("How far (in 4-directional steps over land on the same island) a kingdom stranded on a foodless mountain searches for lower ground to move to")]
+    public int RelocationSearchRadius = 25;
+
     [Header("Corruption")]
     public int   FamineTolerance      = 10;   // ticks with negative food before starvation deaths begin
     public int   CorruptionTolerance  = 15;   // UNUSED since city secession replaced the corruption civil war

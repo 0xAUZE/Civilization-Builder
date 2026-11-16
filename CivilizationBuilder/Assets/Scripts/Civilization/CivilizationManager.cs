@@ -160,6 +160,41 @@ public class CivilizationManager : MonoBehaviour
         return newCiv;
     }
 
+    // Moves a kingdom stranded on a foodless mountain to a new capital on lower ground.
+    // Called only by CivAI. The order of steps matters to subscribers:
+    //   release old land → move capital → CivRelocatedEvent (CitySystem moves the capital
+    //   city) → claim new land (CivExpandedEvents district the new tiles to that city).
+    // Citizens left standing on the abandoned land are walked home by CitizenManager.
+    public void RelocateCiv(Civilization civ, Vector2Int newCapital)
+    {
+        var target = worldMap.GetTile(newCapital);
+        if (target == null || target.Data == null || !target.Data.IsLand || target.OwnerCivId >= 0)
+            return;
+
+        var from = civ.Capital;
+
+        // Copy the set first: LoseTile removes from Territory, and changing a collection
+        // while a foreach is walking it throws InvalidOperationException
+        foreach (var pos in new List<Vector2Int>(civ.Territory))
+        {
+            worldMap.SetOwner(pos, -1);
+            civ.LoseTile(pos);
+            EventBus.Publish(new CivTileLostEvent(civ.Id, pos)); // WorldRenderer clears the overlay
+        }
+
+        civ.MoveCapital(newCapital);
+
+        // Published before claiming so the capital city is already at the new site when
+        // the CivExpandedEvents below are districted
+        EventBus.Publish(new CivRelocatedEvent(civ.Id, from, newCapital));
+
+        // Same claim pattern as SpawnNewCiv
+        ClaimTile(civ, newCapital);
+        foreach (var neighbor in worldMap.GetPassableNeighbors(newCapital))
+            if (worldMap.GetTile(neighbor)?.OwnerCivId == -1)
+                ClaimTile(civ, neighbor);
+    }
+
     // ── Private helpers ───────────────────────────────────────────────────────
 
     private void ClaimTile(Civilization civ, Vector2Int pos)

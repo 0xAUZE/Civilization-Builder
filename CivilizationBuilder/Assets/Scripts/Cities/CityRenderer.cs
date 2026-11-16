@@ -65,6 +65,8 @@ public class CityRenderer : MonoBehaviour
 
             // Re-applied every frame: a city turns gold the moment it secedes and becomes a capital
             marker.color = city.IsCapital ? CapitalColor : CityColor;
+            // Also re-applied every frame: a capital moves when its kingdom relocates
+            marker.transform.position = new Vector3(city.Tile.x + 0.5f, city.Tile.y + 0.5f, 0f);
         }
     }
 

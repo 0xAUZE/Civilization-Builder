@@ -31,6 +31,8 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<CityFoundedEvent>(OnCityFounded);
         EventBus.Subscribe<CitySecededEvent>(OnCitySeceded);
         EventBus.Subscribe<CityLostEvent>(OnCityLost);
+        EventBus.Subscribe<CivRelocatedEvent>(OnCivRelocated);
+        EventBus.Subscribe<CivTrappedEvent>(OnCivTrapped);
     }
 
     private void OnDestroy()
@@ -46,6 +48,8 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<CityFoundedEvent>(OnCityFounded);
         EventBus.Unsubscribe<CitySecededEvent>(OnCitySeceded);
         EventBus.Unsubscribe<CityLostEvent>(OnCityLost);
+        EventBus.Unsubscribe<CivRelocatedEvent>(OnCivRelocated);
+        EventBus.Unsubscribe<CivTrappedEvent>(OnCivTrapped);
     }
 
     private void BuildUI()
@@ -144,4 +148,10 @@ public class EventLogUI : MonoBehaviour
 
     private void OnCityLost(CityLostEvent e) =>
         Log($"<color=#888888>{e.CityName}</color> falls — lost to {CivName(e.CivId)}");
+
+    private void OnCivRelocated(CivRelocatedEvent e) =>
+        Log($"<color=#AADDFF>{CivName(e.CivId)}</color> descends from the mountains");
+
+    private void OnCivTrapped(CivTrappedEvent e) =>
+        Log($"<color=#FF9944>{CivName(e.CivId)}</color> is trapped in the mountains");
 }

@@ -82,6 +82,7 @@ public class CitySystem : MonoBehaviour
         EventBus.Subscribe<CivExpandedEvent>(OnCivExpanded);
         EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
         EventBus.Subscribe<TickEvent>(OnTick);
+        EventBus.Subscribe<CivRelocatedEvent>(OnCivRelocated);
     }
 
     private void OnDestroy()
@@ -89,6 +90,7 @@ public class CitySystem : MonoBehaviour
         EventBus.Unsubscribe<CivExpandedEvent>(OnCivExpanded);
         EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
         EventBus.Unsubscribe<TickEvent>(OnTick);
+        EventBus.Unsubscribe<CivRelocatedEvent>(OnCivRelocated);
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────
@@ -144,6 +146,19 @@ public class CitySystem : MonoBehaviour
         // The civ is gone — its cities go with it. (CitizenManager kills the notables.)
         foreach (var city in _cities)
             if (city.CivId == e.CivId) city.IsDestroyed = true;
+    }
+
+    // The kingdom moved off its mountain: the capital city moves with it. The civ owns no
+    // tiles at this moment; the CivExpandedEvents that follow district the new land to it.
+    // Non-capital cities are left alone — OnTick destroys them once it sees their tile is gone.
+    private void OnCivRelocated(CivRelocatedEvent e)
+    {
+        foreach (var city in _cities)
+        {
+            if (city.CivId != e.CivId || !city.IsCapital || city.IsDestroyed) continue;
+            city.Tile = e.To;
+            return;
+        }
     }
 
     private void OnTick(TickEvent e)

@@ -7,7 +7,8 @@ public class Civilization
     public int Id { get; }
     public string Name { get; }
     public Color Color { get; }
-    public Vector2Int Capital { get; }
+    // `private set` = readable everywhere, writable only inside this class (via MoveCapital)
+    public Vector2Int Capital { get; private set; }
 
     public HashSet<Vector2Int> Territory { get; } = new();
     // Phase 4 changes the key type from enum to ScriptableObject ResourceType asset
@@ -77,6 +78,9 @@ public class Civilization
     public void EndWar(int enemyCivId)     => AtWarWith.Remove(enemyCivId);
     public void ClaimTile(Vector2Int pos)  => Territory.Add(pos);
     public void LoseTile(Vector2Int pos)   => Territory.Remove(pos);
+
+    // Only CivilizationManager.RelocateCiv calls this — when a mountain kingdom moves to lower ground
+    public void MoveCapital(Vector2Int newCapital) => Capital = newCapital;
 
     public void Collapse()
     {

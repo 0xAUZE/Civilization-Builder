@@ -11,7 +11,7 @@ public class City
 {
     public int        Id   { get; }   // index into CitySystem.Cities; never reused
     public string     Name { get; }
-    public Vector2Int Tile { get; }
+    public Vector2Int Tile { get; internal set; } // only changes when the kingdom relocates (CitySystem.OnCivRelocated)
 
     // `internal set` = writable only from this assembly's code; by convention only
     // CitySystem writes these. A city changes CivId when it secedes with its prince.

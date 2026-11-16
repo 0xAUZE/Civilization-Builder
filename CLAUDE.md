@@ -50,6 +50,7 @@ Civilization/
   AI/
     CivAI.cs
     ExpansionStrategy.cs
+    RelocationStrategy.cs ← Finds lowland for a kingdom stranded on a foodless mountain
     DiplomacyStrategy.cs
 
 Agents/

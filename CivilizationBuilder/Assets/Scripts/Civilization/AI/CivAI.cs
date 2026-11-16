@@ -8,12 +8,34 @@ public class CivAI
 {
     public Civilization Civ { get; }
 
+    // Set once CivTrappedEvent has been published, so the log isn't spammed every AI tick
+    private bool _trappedReported;
+
     public CivAI(Civilization civ) { Civ = civ; }
 
     public void Tick(int tickCount, WorldMap worldMap, CivilizationManager civManager,
                      CollapseSystem collapseSystem, GameSettings settings,
                      CitizenManager citizenManager)
     {
+        // 0. Relocate — a kingdom founded on a foodless mountain moves down to lower ground.
+        // Checked before Stabilize: a stranded civ is starving, so it would never get past it.
+        if (RelocationStrategy.IsStranded(Civ, worldMap))
+        {
+            var site = RelocationStrategy.FindSite(Civ, worldMap, settings.RelocationSearchRadius);
+            if (site.HasValue)
+            {
+                civManager.RelocateCiv(Civ, site.Value);
+                return; // relocating uses this tick's action
+            }
+
+            if (!_trappedReported)
+            {
+                _trappedReported = true;
+                EventBus.Publish(new CivTrappedEvent(Civ.Id));
+            }
+            // No site — fall through and carry on as usual
+        }
+
         // 1. Stabilize — starvation overrides all other priorities
         if (Civ.FoodIncome < 0f) return;
 

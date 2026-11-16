@@ -152,7 +152,12 @@ Canvas
 - **Loyalty**: an unemployed citizen's loyalty target is lowered by `UnemployedLoyaltyPenalty`.
 - **UI**: a Jobs head-count line in the Civ panel.
 - Balance notes: with `WorkersPerYieldPoint` = 6 a kingdom's staffing climbed from ~0.1 to ~0.85 (farmers) over its first 400 ticks. At 3, everything was fully staffed with ~37% unemployed and secessions spiked. Population has no upkeep and grows until the global `MaxCitizens` cap, so very crowded kingdoms will still end up with unemployment.
-- Known gap: a kingdom can be placed on a Mountain tile (no food, no passable neighbours) and then starves.
+
+**Mountain relocation (added 2026-11-15):** placing a kingdom on a mountain is allowed; the AI moves it down.
+- Trigger (`RelocationStrategy.IsStranded`, checked first in `CivAI.Tick`): capital tile is impassable and no owned tile has food yield. A mountain capital that touches lowland is not stranded.
+- Search (`RelocationStrategy.FindSite`): breadth-first over land on the same island, up to `GameSettings.RelocationSearchRadius` steps, for the nearest unclaimed passable tile with food.
+- Move (`CivilizationManager.RelocateCiv`): release all tiles (`CivTileLostEvent`, which `WorldRenderer` uses to clear the overlay) → `Civilization.MoveCapital` → `CivRelocatedEvent` (`CitySystem` moves the capital city) → claim the new tile and its free passable neighbours. Citizens follow via the existing stranded-citizen move. The order of those steps matters; see the comment in `RelocateCiv`.
+- No site in range → `CivTrappedEvent` once; the kingdom stays and starves. This branch has not been exercised in Play mode.
 
 The Unity MCP server (`UnityMCP`, local scope, http://127.0.0.1:8080/mcp) is set up — start Claude Code from the repo root with the Unity Editor open and its bridge running. Visual tweaks happen in the single UITheme asset — no code edits needed.
 

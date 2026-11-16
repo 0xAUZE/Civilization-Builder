@@ -20,6 +20,33 @@ public readonly struct CivExpandedEvent
     public CivExpandedEvent(int civId, Vector2Int tile) { CivId = civId; Tile = tile; }
 }
 
+// Published when a civ gives up a tile without another civ taking it (e.g. abandoning
+// land to relocate). WorldRenderer clears the territory overlay for that tile.
+public readonly struct CivTileLostEvent
+{
+    public readonly int        CivId;
+    public readonly Vector2Int Tile;
+    public CivTileLostEvent(int civId, Vector2Int tile) { CivId = civId; Tile = tile; }
+}
+
+// Published by CivilizationManager.RelocateCiv after a kingdom stranded on a foodless
+// mountain abandons its land, and before it claims the new site. CitySystem moves the
+// capital city to To.
+public readonly struct CivRelocatedEvent
+{
+    public readonly int        CivId;
+    public readonly Vector2Int From;
+    public readonly Vector2Int To;
+    public CivRelocatedEvent(int civId, Vector2Int from, Vector2Int to) { CivId = civId; From = from; To = to; }
+}
+
+// Published once by CivAI when a kingdom on a foodless mountain finds no lower ground to move to.
+public readonly struct CivTrappedEvent
+{
+    public readonly int CivId;
+    public CivTrappedEvent(int civId) => CivId = civId;
+}
+
 public readonly struct WarDeclaredEvent
 {
     public readonly int AttackerCivId;

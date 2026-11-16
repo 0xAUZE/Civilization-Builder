@@ -20,6 +20,7 @@ MonoBehaviour:
   StartingCivCount: 3
   StartingPopulation: 100
   PlacementRadius: 5
+  RelocationSearchRadius: 25
   FamineTolerance: 10
   CorruptionTolerance: 15
   CorruptionThreshold: 75
