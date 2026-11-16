@@ -416,7 +416,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WorldMapController
   worldMap: {fileID: 1570943741}
   hoverOverlayTilemap: {fileID: 1587820539}
-  zoomSpeed: 3
+  zoomStep: 0.15
   minZoom: 3
   maxZoom: 20
 --- !u!4 &570187562
@@ -1113,6 +1113,7 @@ MonoBehaviour:
   worldMap: {fileID: 1570943741}
   civManager: {fileID: 1570943743}
   citizenManager: {fileID: 1570943747}
+  settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
 --- !u!1 &1587820536
 GameObject:
   m_ObjectHideFlags: 0

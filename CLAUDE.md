@@ -72,7 +72,7 @@ GodPowers/
   GodPowerDefinition.cs   ← ScriptableObject (6 power assets)
   GodPowerSystem.cs       ← Power execution; SparkRebellion spawns a real rebel civ
   MapInputHandler.cs      ← Click → civ selection; yields while placement mode active
-  CivPlacementController.cs ← Citizen placement clicks (PlacementRadius — TODO: move to GameSettings)
+  CivPlacementController.cs ← Citizen placement clicks (radius = GameSettings.PlacementRadius)
 
 UI/
   UITheme.cs              ← ScriptableObject: all colors/fonts/sprites; UITheme.OrDefault() guards null slots

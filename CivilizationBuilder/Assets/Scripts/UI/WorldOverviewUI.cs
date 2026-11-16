@@ -1,16 +1,19 @@
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// Corner panel showing each civ's population and per-tick resource income.
-// Lazy-builds one TMP row per civ on the first ResourcesTickedEvent so civs
-// are guaranteed to exist (GameManager.Start runs before the first tick fires).
+// Dock panel showing each civ's population and per-tick resource income.
+// Adds one TMP row per civ as civs appear (the world starts empty; civs are created
+// by player placement and civil wars), refreshing on every ResourcesTickedEvent.
 public class WorldOverviewUI : MonoBehaviour
 {
     [SerializeField] private CivilizationManager civManager;
     [SerializeField] private UITheme             theme;
 
-    private TextMeshProUGUI[] _labels;
+    // List<T> (not an array) because the number of civs changes during play
+    private readonly List<TextMeshProUGUI> _labels = new();
+    private TextMeshProUGUI _emptyLabel; // shown until the first civ exists
 
     private void Awake()
     {
@@ -34,6 +37,10 @@ public class WorldOverviewUI : MonoBehaviour
         csf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
         csf.verticalFit   = ContentSizeFitter.FitMode.PreferredSize;
 
+        // Built up front so the panel has content (and a sensible size) before any civ exists
+        _emptyLabel = UIFactory.MakeLabel(transform, "No civilizations yet — use the Place tab to seed one.",
+                          theme.bodyFontSize, theme.mutedTextColor, theme, TextAlignmentOptions.TopLeft);
+
         EventBus.Subscribe<ResourcesTickedEvent>(OnResourcesTicked);
     }
 
@@ -42,27 +49,23 @@ public class WorldOverviewUI : MonoBehaviour
         EventBus.Unsubscribe<ResourcesTickedEvent>(OnResourcesTicked);
     }
 
-    private void OnResourcesTicked(ResourcesTickedEvent e)
-    {
-        if (_labels == null) BuildLabels();
-        Refresh();
-    }
-
-    private void BuildLabels()
-    {
-        int count = civManager.AllCivs.Count;
-        _labels   = new TextMeshProUGUI[count];
-
-        for (int i = 0; i < count; i++)
-        {
-            _labels[i] = UIFactory.MakeLabel(transform, "", theme.bodyFontSize, theme.textColor, theme,
-                             TextAlignmentOptions.TopLeft);
-        }
-    }
+    private void OnResourcesTicked(ResourcesTickedEvent e) => Refresh();
 
     private void Refresh()
     {
-        for (int i = 0; i < _labels.Length; i++)
+        // Civs are created at any time now (player placement, civil wars), so grow the
+        // row list whenever AllCivs has more entries than we have labels. Civs are never
+        // removed from AllCivs (only flagged collapsed), so indices stay aligned.
+        while (_labels.Count < civManager.AllCivs.Count)
+        {
+            _labels.Add(UIFactory.MakeLabel(transform, "", theme.bodyFontSize, theme.textColor, theme,
+                            TextAlignmentOptions.TopLeft));
+        }
+
+        // The placeholder row is only visible while the world is empty
+        _emptyLabel.gameObject.SetActive(_labels.Count == 0);
+
+        for (int i = 0; i < _labels.Count; i++)
         {
             var civ = civManager.AllCivs[i];
             if (civ.IsCollapsed)

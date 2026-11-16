@@ -125,7 +125,7 @@ public static class UIFactory
         tmp.fontSize         = t.buttonFontSize;
         tmp.color            = t.textColor;
         tmp.alignment        = TextAlignmentOptions.Center;
-        tmp.enableWordWrapping = true;
+        tmp.textWrappingMode = TextWrappingModes.Normal; // replaces obsolete enableWordWrapping
         if (t.font != null) tmp.font = t.font;
         return tmp;
     }

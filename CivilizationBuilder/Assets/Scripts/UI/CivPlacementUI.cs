@@ -94,7 +94,7 @@ public class CivPlacementUI : MonoBehaviour
         _statusLabel = UIFactory.MakeLabel(
             transform, string.Empty, theme.smallFontSize, theme.mutedTextColor, theme,
             TextAlignmentOptions.TopLeft);
-        _statusLabel.enableWordWrapping = true;
+        _statusLabel.textWrappingMode = TextWrappingModes.Normal; // replaces obsolete enableWordWrapping
         _statusLabel.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 42f);
     }
 

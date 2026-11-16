@@ -111,7 +111,7 @@ Canvas
 ## Key architecture decisions
 
 - **No auto-spawn**: `CivilizationManager.Initialize()` no longer auto-spawns kingdoms. The world starts empty. Player uses **CivPlacementUI** to toggle placement mode and clicks land tiles to seed citizens. A kingdom forms on the first click in an area; each subsequent click within 5 tiles of its capital adds one citizen.
-- **Proximity radius** is `const float PlacementRadius = 5f` in `CivPlacementController` — marked TODO to move to GameSettings after MVP.
+- **Proximity radius** is `GameSettings.PlacementRadius` (default 5), read by `CivPlacementController` through its `settings` Inspector slot.
 - **Collapse rules**: a civ fully collapses only by **extinction** (zero citizens — `CollapseSystem.CheckExtinction`) or **conquest** (capital captured — `CivAI.AttackEnemy`). Famine no longer collapses directly; starvation kills one citizen per tick until extinction.
 - **Civil war**: corruption held ≥ `CorruptionThreshold` (75) for `CorruptionTolerance` (15) ticks triggers `CivilizationManager.TriggerCivilWar` — the farthest ~25% of tiles secede as a new AI civ and ~25% of citizens defect with them (`CitizenManager.TransferCitizens`). Parent corruption resets to 0. The `SparkRebellion` god power forces the same split. `NewCivSpawnedEvent` triggers EraSystem (sets Stone Age).
 - **Random civ names**: `CivilizationManager.GenerateCivName()` (syllable root + government type). The next name is pre-rolled and cached so the CivPlacementUI preview matches the actual spawn. Rebellion civs also get generated names.
@@ -126,9 +126,9 @@ Canvas
 
 ## Next task
 
-**Complete the Editor wiring** — work through `Docs/scene-wiring-checklist.md` top to bottom, then run the verification steps at the end of it. After that, any future visual tweaks happen in the single UITheme asset — no code edits needed.
+**Nothing outstanding as of 2026-11-15.** Scene wiring is complete and was verified in Play mode (the "Current State" and "Scene wiring still needed" sections above are historical — the scene now matches the target layout). Fixed the same day: scroll-zoom speed and zoom-out shake (`WorldMapController`), "Collection was modified" tick exceptions (`DisasterSystem`, `GodPowerSystem`), empty World tab (`WorldOverviewUI` now adds rows as civs appear), `PlacementRadius` moved into `GameSettings`.
 
-Open code TODO afterward: move `PlacementRadius` from `CivPlacementController` into `GameSettings`.
+The Unity MCP server (`UnityMCP`, local scope, http://127.0.0.1:8080/mcp) is set up — start Claude Code from the repo root with the Unity Editor open and its bridge running. Visual tweaks happen in the single UITheme asset — no code edits needed.
 
 ---
 

@@ -11,7 +11,7 @@ public class WorldMapController : MonoBehaviour
     [SerializeField] private Tilemap  hoverOverlayTilemap; // child of Grid, sort order 2
 
     [Header("Zoom")]
-    [SerializeField] private float zoomSpeed = 3f;
+    [SerializeField] private float zoomStep  = 0.15f; // fraction of current zoom per wheel notch
     [SerializeField] private float minZoom   = 3f;
     [SerializeField] private float maxZoom   = 20f;
 
@@ -44,12 +44,27 @@ public class WorldMapController : MonoBehaviour
     private void HandleZoom()
     {
         float scroll = Mouse.current.scroll.ReadValue().y;
-        if (Mathf.Abs(scroll) < 1f) return;
+        if (Mathf.Approximately(scroll, 0f)) return;
 
-        // Normalize: one mouse-wheel notch = 120 units on Windows
-        float delta = (scroll / 120f) * zoomSpeed;
-        _cam.orthographicSize = Mathf.Clamp(_cam.orthographicSize - delta, minZoom, maxZoom);
+        // Use only the scroll DIRECTION, not its magnitude. The raw value is 120 per notch
+        // on some Input System versions/platforms and 1 per notch on others, so dividing
+        // by 120 made zoom ~120x too slow here. Multiplying the size (instead of adding a
+        // fixed amount) makes each notch feel the same whether zoomed in or out.
+        float factor = 1f - Mathf.Sign(scroll) * zoomStep;
+        _cam.orthographicSize = Mathf.Clamp(_cam.orthographicSize * factor, minZoom, GetMaxZoom());
         ClampCameraPosition();
+    }
+
+    // Largest allowed orthographic size: at least maxZoom, but always enough to fit the
+    // whole map on screen so zooming out never stops short of the full-world view.
+    private float GetMaxZoom()
+    {
+        if (worldMap == null || worldMap.Width == 0) return maxZoom;
+
+        // orthographicSize is HALF the visible height in world units; visible width is
+        // height * aspect, so fitting the map's width needs Width / (2 * aspect).
+        float fitWholeMap = Mathf.Max(worldMap.Height / 2f, worldMap.Width / (2f * _cam.aspect));
+        return Mathf.Max(maxZoom, fitWholeMap);
     }
 
     // ── Pan ───────────────────────────────────────────────────────────────────
@@ -111,8 +126,15 @@ public class WorldMapController : MonoBehaviour
         float halfH   = _cam.orthographicSize;
         float halfW   = halfH * _cam.aspect;
 
-        float clampX  = Mathf.Clamp(_cam.transform.position.x, halfW,  worldMap.Width  - halfW);
-        float clampY  = Mathf.Clamp(_cam.transform.position.y, halfH,  worldMap.Height - halfH);
+        // If the view is wider/taller than the map, the clamp range inverts (min > max) and
+        // Mathf.Clamp flips between the two bounds on every call — that was the screen
+        // shake when zoomed out. In that case just center the camera on that axis.
+        float clampX  = halfW * 2f >= worldMap.Width
+            ? worldMap.Width / 2f
+            : Mathf.Clamp(_cam.transform.position.x, halfW, worldMap.Width - halfW);
+        float clampY  = halfH * 2f >= worldMap.Height
+            ? worldMap.Height / 2f
+            : Mathf.Clamp(_cam.transform.position.y, halfH, worldMap.Height - halfH);
         _cam.transform.position = new Vector3(clampX, clampY, _cam.transform.position.z);
     }
 

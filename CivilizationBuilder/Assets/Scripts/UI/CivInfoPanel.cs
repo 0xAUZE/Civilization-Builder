@@ -45,7 +45,7 @@ public class CivInfoPanel : MonoBehaviour
 
         _label = UIFactory.MakeLabel(transform, "Click a territory\nto inspect a civ.",
                      theme.bodyFontSize, theme.textColor, theme, TextAlignmentOptions.TopLeft);
-        _label.enableWordWrapping = false;
+        _label.textWrappingMode = TextWrappingModes.NoWrap; // replaces obsolete enableWordWrapping
     }
 
     // ── Event handlers ────────────────────────────────────────────────────────

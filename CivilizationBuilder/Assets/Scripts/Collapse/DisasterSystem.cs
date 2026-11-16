@@ -42,22 +42,23 @@ public class DisasterSystem : MonoBehaviour
 
     private void TickActiveFamines()
     {
-        var expired = new List<int>();
-        foreach (var kvp in _famineDisasterTicks)
+        // Iterate a snapshot of the keys, not the dictionary itself. On Unity's Mono runtime,
+        // even overwriting an existing key's value (dict[key] = x) invalidates a live
+        // enumerator and throws "Collection was modified" on the next MoveNext().
+        foreach (int civId in new List<int>(_famineDisasterTicks.Keys))
         {
-            int remaining = kvp.Value - 1;
+            int remaining = _famineDisasterTicks[civId] - 1;
             if (remaining <= 0)
             {
-                var civ = civManager.GetCiv(kvp.Key);
+                var civ = civManager.GetCiv(civId);
                 if (civ != null && !civ.IsCollapsed) civ.FoodModifier = 1f;
-                expired.Add(kvp.Key);
+                _famineDisasterTicks.Remove(civId);
             }
             else
             {
-                _famineDisasterTicks[kvp.Key] = remaining;
+                _famineDisasterTicks[civId] = remaining;
             }
         }
-        foreach (int id in expired) _famineDisasterTicks.Remove(id);
     }
 
     // Weighted roll: 40% Famine, 35% Plague, 25% Flood.

@@ -8,9 +8,14 @@ Work top to bottom. Save the scene (Ctrl+S) when finished, then run Verification
 
 ---
 
-## STATUS UPDATE — first wiring pass done (2026-06-09), four fix-ups remain
+## STATUS UPDATE — all wiring done (2026-11-15), only Play-mode Verification remains
 
-Steps 1–3 and 6–7 were completed. Remaining:
+Audited through Unity MCP on 2026-11-15: fix-ups 1–3 below were already applied in the saved
+scene/asset. Fix-up 4 was applied by editing the two `tile_0002.png.meta` files directly
+(sprite `border` = 5 px on the Thick outline tile, 4 px on the Thin outline tile, measured
+from the pixels). Nothing below is outstanding — skip to **Verification**.
+
+Original fix-up list (2026-06-09), kept for history:
 
 1. **UITheme.asset → Font → set to None** — `Unity SDF` (a TMP Examples & Extras demo font)
    was assigned; it renders garbled magenta text. None falls back to LiberationSans SDF.

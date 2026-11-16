@@ -19,6 +19,8 @@ public class GameSettings : ScriptableObject
     [Header("Civilization")]
     public int StartingCivCount = 3;
     public int StartingPopulation = 100;
+    [Tooltip("Placement clicks within this many tiles of a kingdom's capital add a citizen to it; farther clicks found a new kingdom")]
+    public float PlacementRadius = 5f;
 
     [Header("Corruption / Civil War")]
     public int   FamineTolerance      = 10;   // ticks with negative food before starvation deaths begin

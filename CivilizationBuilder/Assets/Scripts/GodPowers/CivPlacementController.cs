@@ -3,16 +3,14 @@ using UnityEngine.InputSystem;
 
 // Handles citizen placement clicks when placement mode is active.
 // Each click places one citizen on a land tile. Clicks on owned tiles add to that
-// kingdom directly; clicks on unclaimed tiles within PlacementRadius of an existing
+// kingdom directly; clicks on unclaimed tiles within GameSettings.PlacementRadius of an existing
 // kingdom add to it; clicks farther away spawn a brand-new kingdom.
 public class CivPlacementController : MonoBehaviour
 {
     [SerializeField] private WorldMap            worldMap;
     [SerializeField] private CivilizationManager civManager;
     [SerializeField] private CitizenManager      citizenManager;
-
-    // TODO: move to GameSettings after MVP for in-editor tuning
-    private const float PlacementRadius = 5f;
+    [SerializeField] private GameSettings        settings; // read-only source of PlacementRadius
 
     private bool _placementMode;
 
@@ -68,7 +66,7 @@ public class CivPlacementController : MonoBehaviour
     private Civilization FindNearestKingdom(Vector2Int tilePos)
     {
         Civilization nearest  = null;
-        float        bestDist = PlacementRadius; // anything farther is out of range
+        float        bestDist = settings.PlacementRadius; // anything farther is out of range
 
         var tileF = new Vector2(tilePos.x, tilePos.y);
         foreach (var civ in civManager.ActiveCivs)

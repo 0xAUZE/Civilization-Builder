@@ -38,20 +38,20 @@ public class GodPowerSystem : MonoBehaviour
 
     private void TickFoodModifiers()
     {
-        var expired = new List<int>();
-        foreach (var kvp in _foodModifierTicks)
+        // Iterate a snapshot of the keys — writing to a Dictionary (even an existing key)
+        // while enumerating it throws "Collection was modified" on Unity's Mono runtime.
+        foreach (int civId in new List<int>(_foodModifierTicks.Keys))
         {
-            int remaining = kvp.Value - 1;
+            int remaining = _foodModifierTicks[civId] - 1;
             if (remaining <= 0)
             {
-                var civ = civManager.GetCiv(kvp.Key);
+                var civ = civManager.GetCiv(civId);
                 if (civ != null && !civ.IsCollapsed) civ.FoodModifier = 1f;
-                expired.Add(kvp.Key);
+                _foodModifierTicks.Remove(civId);
             }
             else
-                _foodModifierTicks[kvp.Key] = remaining;
+                _foodModifierTicks[civId] = remaining;
         }
-        foreach (int id in expired) _foodModifierTicks.Remove(id);
     }
 
     // ── Public query API ──────────────────────────────────────────────────────

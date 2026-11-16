@@ -58,7 +58,7 @@ public class EventLogUI : MonoBehaviour
         labelRt.offsetMin = new Vector2(8f,  6f);
         labelRt.offsetMax = new Vector2(-8f, -6f);
         _label.overflowMode       = TextOverflowModes.Truncate;
-        _label.enableWordWrapping = true;
+        _label.textWrappingMode = TextWrappingModes.Normal; // replaces obsolete enableWordWrapping
     }
 
     // ── Entry helpers ─────────────────────────────────────────────────────────
