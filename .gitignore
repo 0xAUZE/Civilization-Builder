@@ -51,3 +51,6 @@ crashlytics-build.properties
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Third-party reference source (decompiled; not ours to distribute) - keep out of the repo
+/Docs/Assembly-CSharp/
