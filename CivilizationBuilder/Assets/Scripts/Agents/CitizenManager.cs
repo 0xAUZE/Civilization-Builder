@@ -548,6 +548,16 @@ public class CitizenManager : MonoBehaviour
         EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, "Leader"));
     }
 
+    // Moves a notable to another civ without changing their role: a prince whose city joined
+    // a rebellion goes on governing it, now for the new king. CivId must follow the city —
+    // AgeRulers looks up the notable's civ by this id (and PrinceDiedEvent reports it), and
+    // OnCivCollapsed kills every notable of a fallen civ, so a prince left on the old
+    // kingdom's id would die with the old kingdom while still ruling a rebel city.
+    public void TransferNotable(Notable notable, Civilization to)
+    {
+        notable.CivId = to.Id;
+    }
+
     // The one place a leader is recorded as a civ's current ruler — shared by PromoteLeader,
     // InstallLeader and TriggerSuccession so the three crowning paths can't drift apart.
     private void CrownLeader(Civilization civ, Notable leader)
@@ -858,6 +868,37 @@ public class CitizenManager : MonoBehaviour
             FreeCitizenSlot(i);
             _civPopulations[civ.Id] = Mathf.Max(0, _civPopulations[civ.Id] - 1);
             count--;
+        }
+        civ.Population = _civPopulations.TryGetValue(civ.Id, out int n) ? n : 0;
+    }
+
+    // Called by disasters (e.g. plague) that should strike a random cross-section of a civ.
+    // KillCitizens always takes the lowest slots, the oldest citizens clustered around the
+    // capital. This picks victims evenly from the whole population instead.
+    public void KillRandomCitizens(Civilization civ, int count)
+    {
+        _civPopulations.TryGetValue(civ.Id, out int population);
+        int toKill = Mathf.Min(count, population); // can't kill more citizens than are alive
+        if (toKill <= 0) return;
+
+        // "Selection sampling": each citizen dies with chance toKill / remaining, where
+        // remaining is how many of this civ's citizens are still unvisited. Every citizen
+        // gets the same overall chance, and the count comes out exact: once toKill equals
+        // remaining, the chance is 1 and everyone left dies. One pass, no temporary list.
+        int remaining = population;
+        for (int i = 0; i < _slotHighWater && toKill > 0; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != civ.Id) continue;
+
+            // Range(0, remaining) is 0…remaining-1, so this is a toKill-in-remaining chance
+            if (Random.Range(0, remaining) < toKill)
+            {
+                FreeCitizenSlot(i);
+                _civPopulations[civ.Id] = Mathf.Max(0, _civPopulations[civ.Id] - 1);
+                toKill--;
+            }
+            remaining--; // counted on every visit, whether this citizen died or not
         }
         civ.Population = _civPopulations.TryGetValue(civ.Id, out int n) ? n : 0;
     }

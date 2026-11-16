@@ -73,6 +73,16 @@ public class GameSettings : ScriptableObject
     public float DisasterChancePerTick  = 0.005f; // probability per active civ per tick
     public int   DisasterFamineDuration = 20;     // ticks until famine disaster FoodModifier is restored
     public float DisasterFoodModifier   = 0.3f;   // food yield multiplier during a Famine disaster
+    [Tooltip("Relative weight of Famine when a disaster strikes (weights need not sum to 100)")]
+    public float DisasterFamineWeight   = 40f;
+    [Tooltip("Relative weight of Plague when a disaster strikes (weights need not sum to 100)")]
+    public float DisasterPlagueWeight   = 35f;
+    [Tooltip("Relative weight of Flood when a disaster strikes (weights need not sum to 100)")]
+    public float DisasterFloodWeight    = 25f;
+    [Tooltip("Share of the kingdom's citizens a plague kills (always leaves at least one alive)")]
+    [Range(0f, 1f)] public float PlagueDeathShare      = 0.15f;
+    [Tooltip("Chance that a plague also kills the ruler, which triggers succession")]
+    [Range(0f, 1f)] public float PlagueKingDeathChance = 0.25f;
 
     [Header("War")]
     [Tooltip("Military strength ratio required to declare war on a bordering civ")]

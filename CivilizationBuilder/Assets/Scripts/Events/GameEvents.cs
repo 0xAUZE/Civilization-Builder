@@ -82,7 +82,10 @@ public readonly struct DisasterEvent
     public readonly int CivId;
     public readonly string DisasterName;
     public readonly Vector2Int Tile;
-    public DisasterEvent(int civId, string name, Vector2Int tile) { CivId = civId; DisasterName = name; Tile = tile; }
+    public readonly string Detail; // optional extra text for the log (e.g. death toll); "" when none
+    // `detail = ""` is an optional parameter: existing three-argument calls still compile unchanged
+    public DisasterEvent(int civId, string name, Vector2Int tile, string detail = "")
+    { CivId = civId; DisasterName = name; Tile = tile; Detail = detail; }
 }
 
 public readonly struct RebellionEvent
@@ -109,6 +112,7 @@ public readonly struct CityFoundedEvent
 
 // Published when a city breaks away under its prince and becomes the capital of a new civ.
 // RebellionEvent is published alongside it for systems that only care that a split happened.
+// Any other cities that rebel with it publish CityJoinedRebellionEvent instead.
 public readonly struct CitySecededEvent
 {
     public readonly int    ParentCivId;
@@ -118,6 +122,19 @@ public readonly struct CitySecededEvent
     public CitySecededEvent(int parentCivId, int newCivId, string cityName, string princeName)
     {
         ParentCivId = parentCivId; NewCivId = newCivId; CityName = cityName; PrinceName = princeName;
+    }
+}
+
+// Published once for each further city that leaves in the same rebellion as a CitySecededEvent.
+// It keeps its prince and becomes an ordinary (non-capital) city of the new civ.
+public readonly struct CityJoinedRebellionEvent
+{
+    public readonly int    ParentCivId;
+    public readonly int    NewCivId;
+    public readonly string CityName;
+    public CityJoinedRebellionEvent(int parentCivId, int newCivId, string cityName)
+    {
+        ParentCivId = parentCivId; NewCivId = newCivId; CityName = cityName;
     }
 }
 

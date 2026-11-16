@@ -4,7 +4,7 @@
 
 - **What it is:** Idle civilization simulator — multiple AI-controlled civilizations rise and fall on a procedurally generated archipelago world
 - **Player role:** Pure god figure. No player-owned civ. God powers (Bless Harvest, Call Drought, Incite War, Spark Rebellion, Broker Peace, Smite) are free and unlimited — no energy or cooldowns
-- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Kingdoms contain cities, each run by a prince; every citizen has a loyalty value toward the king. A non-capital city in sustained unrest whose prince is more ambitious than loyal secedes as a new AI civ with the prince as king — disloyal residents join him, loyal ones walk back. The old corruption-timer civil war is gone; corruption now only lowers loyalty, and it is ruler-driven — it drifts toward a level set by the king's greed and is halved when a king dies. Kings and princes die of old age
+- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Kingdoms contain cities, each run by a prince; every citizen has a loyalty value toward the king. A non-capital city in sustained unrest whose prince is more ambitious than loyal secedes as a new AI civ, and every other restless city with an ambitious prince leaves with it as one kingdom; the least greedy rebel prince becomes king — disloyal residents join the rebels, loyal ones return to the parent. The old corruption-timer civil war is gone; corruption now only lowers loyalty, and it is ruler-driven — it drifts toward a level set by the king's greed and is halved when a king dies. Kings and princes die of old age
 - **Tech stack:** Unity 6.3 LTS, C#, 2D URP, Unity Tilemap
 
 ## Unity Project Location
@@ -74,7 +74,7 @@ Eras/
 
 Collapse/
   CollapseSystem.cs       ← Extinction check + TriggerCollapse (conquest calls it); no civil-war logic
-  DisasterSystem.cs       ← Famine / Plague / Flood
+  DisasterSystem.cs       ← Famine / Plague / Flood (weights in GameSettings; Plague kills a share of citizens, sometimes the ruler)
 
 GodPowers/
   GodPowerDefinition.cs   ← ScriptableObject (6 power assets)

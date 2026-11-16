@@ -31,6 +31,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<GodPowerUsedEvent>(OnGodPowerUsed);
         EventBus.Subscribe<CityFoundedEvent>(OnCityFounded);
         EventBus.Subscribe<CitySecededEvent>(OnCitySeceded);
+        EventBus.Subscribe<CityJoinedRebellionEvent>(OnCityJoinedRebellion);
         EventBus.Subscribe<CityLostEvent>(OnCityLost);
         EventBus.Subscribe<CivRelocatedEvent>(OnCivRelocated);
         EventBus.Subscribe<CivTrappedEvent>(OnCivTrapped);
@@ -49,6 +50,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<GodPowerUsedEvent>(OnGodPowerUsed);
         EventBus.Unsubscribe<CityFoundedEvent>(OnCityFounded);
         EventBus.Unsubscribe<CitySecededEvent>(OnCitySeceded);
+        EventBus.Unsubscribe<CityJoinedRebellionEvent>(OnCityJoinedRebellion);
         EventBus.Unsubscribe<CityLostEvent>(OnCityLost);
         EventBus.Unsubscribe<CivRelocatedEvent>(OnCivRelocated);
         EventBus.Unsubscribe<CivTrappedEvent>(OnCivTrapped);
@@ -112,8 +114,11 @@ public class EventLogUI : MonoBehaviour
     private void OnEraAdvanced(EraAdvancedEvent e) =>
         Log($"<color=#AADDFF>{CivName(e.CivId)}</color> enters the <color=#AADDFF>{e.NewEraName}</color>");
 
+    // IsNullOrEmpty (not just == "") because a default(DisasterEvent) would carry a null Detail
     private void OnDisaster(DisasterEvent e) =>
-        Log($"<color=#FF9944>{e.DisasterName}</color> strikes {CivName(e.CivId)}");
+        Log(string.IsNullOrEmpty(e.Detail)
+            ? $"<color=#FF9944>{e.DisasterName}</color> strikes {CivName(e.CivId)}"
+            : $"<color=#FF9944>{e.DisasterName}</color> strikes {CivName(e.CivId)} — {e.Detail}");
 
     private void OnLeaderDied(LeaderDiedEvent e)
     {
@@ -150,6 +155,12 @@ public class EventLogUI : MonoBehaviour
         Log($"<color=#FFCC44>{who} of {e.CityName}</color> breaks from {CivName(e.ParentCivId)} — " +
             $"<color=#FFCC44>{CivName(e.NewCivId)}</color> is born");
     }
+
+    // A further city leaving in the same rebellion. Published after CitySecededEvent, so in
+    // this newest-on-top log these lines sit just above the "is born" line.
+    private void OnCityJoinedRebellion(CityJoinedRebellionEvent e) =>
+        Log($"<color=#FFCC44>{e.CityName}</color> breaks from {CivName(e.ParentCivId)} to join " +
+            $"<color=#FFCC44>{CivName(e.NewCivId)}</color>");
 
     private void OnCityLost(CityLostEvent e) =>
         Log($"<color=#888888>{e.CityName}</color> falls — lost to {CivName(e.CivId)}");

@@ -29,6 +29,11 @@ public class City
     public float LoyaltyTarget { get; internal set; } = 60f; // where conditions are pulling residents
     public int   UnrestSweeps  { get; internal set; }        // consecutive sweeps below the secession threshold
 
+    // Goodwill toward a new king: set when the city leaves in a rebellion, added to its
+    // LoyaltyTarget, and faded each sweep by CitySystem, so a young rebel kingdom isn't torn
+    // apart by its own ambitious princes straight away. 0 for every other city.
+    public float NewAllegianceBonus { get; internal set; }
+
     // ── Job board ─────────────────────────────────────────────────────────────
     // All arrays are indexed by (int)CitizenJob. CitySystem refreshes them each sweep.
 

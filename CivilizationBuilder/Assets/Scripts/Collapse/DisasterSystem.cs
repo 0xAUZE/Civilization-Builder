@@ -2,8 +2,9 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // Rolls random disasters against active civs each tick.
-// Three types: Famine (suppresses food yield for a duration), Plague (kills the leader,
-// triggering Notable succession), Flood (destroys coastal tiles and marks them as ruins).
+// Three types, picked by the weights in GameSettings: Famine (suppresses food yield for a
+// duration), Plague (kills a share of the citizens and may also kill the ruler, triggering
+// succession), Flood (destroys coastal tiles and marks them as ruins).
 // Each type publishes a DisasterEvent so the EventLog UI can report it.
 public class DisasterSystem : MonoBehaviour
 {
@@ -61,13 +62,21 @@ public class DisasterSystem : MonoBehaviour
         }
     }
 
-    // Weighted roll: 40% Famine, 35% Plague, 25% Flood.
+    // Weighted roll using GameSettings' Famine/Plague/Flood weights. The weights are relative,
+    // so they don't need to sum to 100. If they're all zero, no disaster happens.
     private void RollDisaster(Civilization civ)
     {
-        float roll = Random.value;
-        if      (roll < 0.40f) StrikeFamine(civ);
-        else if (roll < 0.75f) StrikePlague(civ);
-        else                   StrikeFlood(civ);
+        float famine = settings.DisasterFamineWeight;
+        float plague = settings.DisasterPlagueWeight;
+        float total  = famine + plague + settings.DisasterFloodWeight;
+        if (total <= 0f) return; // every weight is zero: disasters are switched off
+
+        // Scale a 0–1 roll up to 0–total, then walk the weights cumulatively: each type
+        // owns a slice of that range as wide as its weight
+        float roll = Random.value * total;
+        if      (roll < famine)          StrikeFamine(civ);
+        else if (roll < famine + plague) StrikePlague(civ);
+        else                             StrikeFlood(civ);
     }
 
     private void StrikeFamine(Civilization civ)
@@ -81,10 +90,30 @@ public class DisasterSystem : MonoBehaviour
 
     private void StrikePlague(Civilization civ)
     {
-        // Kill the leader to demonstrate Notable death and succession.
-        var leader = citizenManager.GetLeader(civ.Id);
-        if (leader != null) citizenManager.KillNotable(leader);
-        EventBus.Publish(new DisasterEvent(civ.Id, "Plague", civ.Capital));
+        // CeilToInt rounds up, so any plague on a populated kingdom kills at least one citizen.
+        // The cap at Population - 1 means a plague alone never causes extinction; Max(0, …)
+        // guards the Population == 0 case, where Population - 1 would be negative.
+        int deaths = Mathf.CeilToInt(civ.Population * settings.PlagueDeathShare);
+        deaths     = Mathf.Max(0, Mathf.Min(deaths, civ.Population - 1));
+
+        // Citizens die first, so the random successor picked by TriggerSuccession comes from
+        // the survivors. Random victims, so the plague doesn't hit the same people every time.
+        if (deaths > 0) citizenManager.KillRandomCitizens(civ, deaths);
+
+        // Decide now whether the ruler dies, so the log line can say so
+        var  leader    = citizenManager.GetLeader(civ.Id);
+        bool rulerDies = leader != null && Random.value < settings.PlagueKingDeathChance;
+
+        // The ruler is a Notable, not a citizen slot, so they're named apart from the count
+        string detail;
+        if (deaths > 0) detail = rulerDies ? $"{deaths} citizens dead, and the ruler" : $"{deaths} citizens dead";
+        else            detail = rulerDies ? "the ruler dies"                         : "no deaths";
+
+        // Publish before killing the ruler. The log shows the newest entry first, so the
+        // succession line (from LeaderDiedEvent) lands just above the plague that caused it
+        EventBus.Publish(new DisasterEvent(civ.Id, "Plague", civ.Capital, detail));
+
+        if (rulerDies) citizenManager.KillNotable(leader); // KillNotable triggers succession
     }
 
     private void StrikeFlood(Civilization civ)

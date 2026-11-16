@@ -86,9 +86,10 @@ public class CivilizationManager : MonoBehaviour
     // Called by CollapseSystem after a civ dies. Hook for future respawn logic (Phase 8+).
     public void OnCivCollapsed(Civilization civ) { }
 
-    // Creates a brand-new civ out of a seceding city's district: the given tiles move from
-    // parent to the new civ, whose capital is the city's own tile. Called only by
-    // CitySystem.Secede, which then handles citizens, the leader, and the events.
+    // Creates a brand-new civ out of a rebellion: the given tiles (the districts of every
+    // city that rebelled together, which need not touch each other) move from parent to the
+    // new civ, whose capital is the new king's city tile. Called only by CitySystem.Secede,
+    // which then handles the cities, citizens, the leader, and the events.
     // Publishes CivExpandedEvent per tile so WorldRenderer repaints the territory, then
     // NewCivSpawnedEvent so EraSystem can set the new civ's era.
     public Civilization SpawnSecessionCiv(Civilization parent, Vector2Int capital, List<Vector2Int> tiles)

@@ -14,8 +14,11 @@ using UnityEngine;
 //                  It reports a sample per citizen; when the sweep completes we fold the
 //                  samples into each city's average.
 //   • Secession  — a non-capital city in sustained unrest whose prince is more ambitious
-//                  than loyal breaks away as a new kingdom, with the prince as king.
-//                  Disloyal residents join him; loyal ones walk back to the old kingdom.
+//                  than loyal breaks away, and every other restless city of the kingdom
+//                  whose prince would also rebel goes with it: one new kingdom, not many.
+//                  The least greedy rebel prince is crowned and their city becomes the
+//                  capital; the other princes keep their cities. Disloyal residents join
+//                  the rebels; loyal ones walk back to the old kingdom.
 public class CitySystem : MonoBehaviour
 {
     [SerializeField] private GameSettings        settings;
@@ -40,6 +43,12 @@ public class CitySystem : MonoBehaviour
     private const int   SparkRebellionLoyaltyHit = 15;
     // Fraction of corruption the parent keeps after a secession (the schism vents pressure)
     private const float PostSecessionCorruption  = 0.5f;
+
+    // Loyalty-target bonus every city of a new rebel kingdom starts with, fading by the decay
+    // below each sweep (30 sweeps to nothing). Without it the rebels' own ambitious princes
+    // would splinter the new kingdom almost at once.
+    private const float NewAllegianceBonus         = 30f;
+    private const float NewAllegianceDecayPerSweep = 1f;
 
     // ── Job board tuning ──────────────────────────────────────────────────────
     private const int   FirstYieldJob          = (int)CitizenJob.Farmer;  // yield jobs are the
@@ -294,13 +303,25 @@ public class CitySystem : MonoBehaviour
             PostJobBoard(city, civ);
 
             // A prince who died is succeeded by a citizen of the city
+            bool newPrince = false;
             if (!city.IsCapital && (city.Governor == null || !city.Governor.IsAlive))
+            {
                 city.Governor = citizenManager.PromoteNearestCitizen(civ, city.Tile, NotableRole.Prince);
+                newPrince     = city.Governor != null; // null = no citizens left to appoint
+            }
 
-            city.LoyaltyTarget = ComputeLoyaltyTarget(city, civ);
+            // Goodwill toward a new king fades a little each sweep (never below 0). Decayed
+            // before the target is computed so this sweep already uses the lower value.
+            city.NewAllegianceBonus = Mathf.Max(0f, city.NewAllegianceBonus - NewAllegianceDecayPerSweep);
+            city.LoyaltyTarget      = ComputeLoyaltyTarget(city, civ);
 
             // The capital never secedes (a disloyal capital would be a coup — not modelled yet)
             if (city.IsCapital) { city.UnrestSweeps = 0; continue; }
+
+            // A newly appointed prince gets a fresh start: skipping the update below keeps the
+            // count at 0, so they must sit through the full SecessionUnrestSweeps before they can
+            // rebel, and at 0 the city can neither trigger nor join a rebellion this sweep.
+            if (newPrince) { city.UnrestSweeps = 0; continue; }
 
             // Unrest needs people: a freshly founded city with no residents yet can't be restless
             city.UnrestSweeps = city.Population > 0 && city.Loyalty < settings.SecessionLoyaltyThreshold
@@ -315,11 +336,17 @@ public class CitySystem : MonoBehaviour
 
         if (seceding == null) return;
 
-        // One secession per kingdom per sweep, so a kingdom can't shatter in a single tick
+        // One rebellion per kingdom per sweep, so a kingdom can't shatter in a single tick.
+        // Secede takes every willing city along, so a later entry in `seceding` may already
+        // belong to the new kingdom. Adding the rebel's id to the set skips such a city,
+        // rather than letting it rebel against the king it has just crowned.
         var splitThisSweep = new HashSet<int>();
         foreach (var city in seceding)
-            if (splitThisSweep.Add(city.CivId)) // Add returns false if the id was already present
-                Secede(city);
+        {
+            if (!splitThisSweep.Add(city.CivId)) continue; // Add returns false if the id was already present
+            var rebel = Secede(city);
+            if (rebel != null) splitThisSweep.Add(rebel.Id);
+        }
     }
 
     private static bool PrinceWouldRebel(City city) =>
@@ -347,6 +374,9 @@ public class CitySystem : MonoBehaviour
             if (city.Governor != null && city.Governor.IsAlive)
                 target += (city.Governor.TraitFealty - city.Governor.TraitAmbition) * PrinceInfluence;
         }
+
+        // A city that has just joined a new kingdom gives its new king the benefit of the doubt
+        target += city.NewAllegianceBonus;
 
         return Mathf.Clamp(target, 0f, 100f);
     }
@@ -545,7 +575,8 @@ public class CitySystem : MonoBehaviour
 
     // ── Secession ─────────────────────────────────────────────────────────────
 
-    // Spark Rebellion god power: the kingdom's least loyal non-capital city secedes now.
+    // Spark Rebellion god power: the kingdom's least loyal non-capital city secedes now,
+    // taking along every other restless city whose prince would also rebel.
     // Returns false (nothing happens) if the kingdom has no city other than its capital.
     public bool ForceSecession(Civilization civ)
     {
@@ -559,23 +590,40 @@ public class CitySystem : MonoBehaviour
 
         // Divine agitation: sour the residents first so a believable share follows the prince
         citizenManager.AdjustLoyalty(civ.Id, -SparkRebellionLoyaltyHit, target.Id);
-        return Secede(target);
+        return Secede(target) != null; // null = the rebellion failed
     }
 
-    private bool Secede(City city)
+    // A rebellion: `trigger` breaks away, and every other restless city of the same kingdom
+    // whose prince would rebel goes with it. The rebels form ONE kingdom, rather than a string
+    // of one-city states the old king could pick off one at a time. The least greedy rebel
+    // prince is crowned, since an honest court gives the young kingdom its best chance.
+    // Returns the new kingdom, or null if the rebellion failed.
+    private Civilization Secede(City trigger)
     {
-        var parent = civManager.GetCiv(city.CivId);
-        if (parent == null || parent.IsCollapsed || city.IsCapital) return false;
+        var parent = civManager.GetCiv(trigger.CivId);
+        if (parent == null || parent.IsCollapsed || trigger.IsCapital) return null;
 
-        // The district: every parent tile this city administers
+        // group[0] is always the trigger; districts[i] holds the tiles of group[i]
+        var group     = new List<City>();
+        var districts = new List<List<Vector2Int>>();
+        if (!GatherRebels(parent, trigger, group, districts)) return null;
+
+        // The crown: the living prince with the lowest greed. Strict `<` means a tie keeps the
+        // earlier city, and the trigger comes first. No living prince anywhere (possible via
+        // Spark Rebellion) → the trigger city is the capital and a citizen is crowned below.
+        City    capitalCity = trigger;
+        Notable king        = null;
+        foreach (var city in group)
+        {
+            var prince = city.Governor;
+            if (prince == null || !prince.IsAlive) continue;
+            if (king != null && prince.TraitGreed >= king.TraitGreed) continue;
+            king        = prince;
+            capitalCity = city;
+        }
+
         var tiles = new List<Vector2Int>();
-        foreach (var pos in parent.Territory)
-            if (worldMap.GetTile(pos)?.CityId == city.Id) tiles.Add(pos);
-
-        // Nothing to take, or it would take everything the parent has
-        if (tiles.Count == 0 || tiles.Count >= parent.Territory.Count) return false;
-
-        var prince = city.Governor != null && city.Governor.IsAlive ? city.Governor : null;
+        foreach (var district in districts) tiles.AddRange(district);
 
         // try/finally guarantees the flag is cleared even if something below throws —
         // otherwise OnCivExpanded would ignore every future expansion.
@@ -583,34 +631,113 @@ public class CitySystem : MonoBehaviour
         _secessionInProgress = true;
         try
         {
-            rebel = civManager.SpawnSecessionCiv(parent, city.Tile, tiles);
+            rebel = civManager.SpawnSecessionCiv(parent, capitalCity.Tile, tiles);
         }
         finally
         {
             _secessionInProgress = false;
         }
-        if (rebel == null) return false;
+        if (rebel == null) return null;
 
-        // The city is now the capital of the new kingdom; its tiles keep CityId = city.Id
-        city.CivId        = rebel.Id;
-        city.IsCapital    = true;
-        city.Governor     = null; // capitals are governed by the civ's Leader
-        city.UnrestSweeps = 0;
+        // Tiles keep their CityId, so every rebel city keeps its own district
+        foreach (var city in group)
+        {
+            city.CivId              = rebel.Id;
+            city.UnrestSweeps       = 0;
+            city.NewAllegianceBonus = NewAllegianceBonus;
 
-        // Residents choose sides: the disloyal follow the prince, the loyal stay with the
-        // old king (they're now standing on foreign land, so they walk home).
+            if (city == capitalCity)
+            {
+                city.IsCapital = true;
+                city.Governor  = null; // capitals are governed by the civ's Leader (the king, installed below)
+            }
+            else if (city.Governor != null)
+            {
+                // The other princes keep their cities and follow them into the new kingdom
+                citizenManager.TransferNotable(city.Governor, rebel);
+            }
+        }
+
+        // Residents choose sides: the disloyal follow the rebels, the loyal stay with the
+        // old king (they're now standing on foreign land, so they are moved home). One call
+        // covers every district: it works on whoever stands on rebel-owned tiles.
         citizenManager.DefectCitizens(parent, rebel, DefectionThreshold);
 
-        if (prince != null) citizenManager.InstallLeader(rebel, prince);
-        else                citizenManager.PromoteLeader(rebel);
+        if (king != null) citizenManager.InstallLeader(rebel, king);
+        else              citizenManager.PromoteLeader(rebel);
 
         parent.Corruption *= PostSecessionCorruption;
 
-        city.LoyaltyTarget = ComputeLoyaltyTarget(city, rebel);
-        city.Loyalty       = city.LoyaltyTarget;
+        foreach (var city in group)
+        {
+            city.LoyaltyTarget = ComputeLoyaltyTarget(city, rebel);
+            city.Loyalty       = city.LoyaltyTarget;
+        }
 
-        EventBus.Publish(new CitySecededEvent(parent.Id, rebel.Id, city.Name, prince?.Name ?? ""));
+        EventBus.Publish(new CitySecededEvent(parent.Id, rebel.Id, capitalCity.Name, king?.Name ?? ""));
+        foreach (var city in group)
+            if (city != capitalCity)
+                EventBus.Publish(new CityJoinedRebellionEvent(parent.Id, rebel.Id, city.Name));
         EventBus.Publish(new RebellionEvent(parent.Id, rebel.Id));
-        return true;
+        return rebel;
     }
+
+    // Fills `group` with the trigger and every city that joins it, and `districts` with each
+    // one's tiles (same order, trigger first). Returns false if the trigger itself can't
+    // secede: its district is empty, or it alone would take everything the parent owns.
+    private bool GatherRebels(Civilization parent, City trigger,
+                              List<City> group, List<List<Vector2Int>> districts)
+    {
+        // Collection initializer: the list starts out holding the trigger
+        var candidates = new List<City> { trigger };
+        foreach (var city in _cities)
+            if (city != trigger && WouldJoinRebellion(city, parent))
+                candidates.Add(city);
+
+        // One pass over the parent's land sorts each tile into its candidate's district —
+        // cheaper than scanning the whole territory once per city
+        var byCity = new Dictionary<int, List<Vector2Int>>();
+        foreach (var city in candidates) byCity[city.Id] = new List<Vector2Int>();
+        foreach (var pos in parent.Territory)
+        {
+            var info = worldMap.GetTile(pos);
+            if (info != null && byCity.TryGetValue(info.CityId, out var district))
+                district.Add(pos);
+        }
+
+        int total = 0;
+        foreach (var city in candidates)
+        {
+            var district = byCity[city.Id];
+            if (district.Count == 0)
+            {
+                if (city == trigger) return false; // no land, no rebellion
+                continue;                          // a joiner with no land is just left behind
+            }
+            group.Add(city);
+            districts.Add(district);
+            total += district.Count;
+        }
+
+        // The parent must keep at least one tile. Drop joiners, last added first; the
+        // trigger (index 0) is never dropped.
+        while (total >= parent.Territory.Count && group.Count > 1)
+        {
+            int last = group.Count - 1;
+            total -= districts[last].Count;
+            group.RemoveAt(last);
+            districts.RemoveAt(last);
+        }
+        return total < parent.Territory.Count; // false: the trigger alone would take it all
+    }
+
+    // Who joins someone else's rebellion: a non-capital city of the same kingdom that is
+    // already restless (at least one sweep of unrest) and whose prince would rebel. It needn't
+    // have reached SecessionUnrestSweeps itself — the uprising next door is the push it needed.
+    // Its own tile must still be the parent's: a city lost earlier this tick (OnTick destroys
+    // it next tick) could otherwise end up as the rebels' capital on foreign soil.
+    private bool WouldJoinRebellion(City city, Civilization parent) =>
+        !city.IsDestroyed && !city.IsCapital && city.CivId == parent.Id &&
+        city.UnrestSweeps >= 1 && PrinceWouldRebel(city) &&
+        worldMap.GetTile(city.Tile)?.OwnerCivId == parent.Id;
 }
