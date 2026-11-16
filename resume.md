@@ -128,6 +128,14 @@ Canvas
 
 **Nothing outstanding as of 2026-11-15.** Scene wiring is complete and was verified in Play mode (the "Current State" and "Scene wiring still needed" sections above are historical — the scene now matches the target layout). Fixed the same day: scroll-zoom speed and zoom-out shake (`WorldMapController`), "Collection was modified" tick exceptions (`DisasterSystem`, `GodPowerSystem`), empty World tab (`WorldOverviewUI` now adds rows as civs appear), `PlacementRadius` moved into `GameSettings`.
 
+**Physical population (added 2026-11-15):** every citizen now has a real map position and is drawn as a dot.
+- `Citizen` has `PosX/PosY` (position as of the latest tick) and `PrevX/PrevY` (one tick earlier). `TileX/TileY` is always the tile containing Pos.
+- `CitizenManager.MoveCitizen` runs for every living citizen each tick: a `GameSettings.CitizenMoveChance` roll to step onto an adjacent tile the citizen's own civ owns (so no water/foreign crossings); Migrating citizens step greedily toward the capital; citizens on a tile their civ no longer owns jump to the nearest owned tile.
+- Births spawn on a random owned tile; player-placed citizens spawn on the clicked tile (`AddCitizen(civ, tile)`).
+- `CitizenRenderer` (own GameObject) rebuilds one mesh per frame in `LateUpdate`, interpolating Prev → Pos by `TickSystem.TickProgress`. Dot = brightened civ color with a black outline from an 8×8 generated texture, `Sprites/Default` shader, size `GameSettings.CitizenDotSize`. To use real art, replace `BuildDotTexture()`.
+- Verified in Play mode at ~9,800 citizens: ~2 ms frames, no citizens off their own territory, clean console.
+- Gotcha: the Editor does not advance Play mode while its window is unfocused (`Application.runInBackground` is false). When testing through MCP, set it to true at runtime first.
+
 The Unity MCP server (`UnityMCP`, local scope, http://127.0.0.1:8080/mcp) is set up — start Claude Code from the repo root with the Unity Editor open and its bridge running. Visual tweaks happen in the single UITheme asset — no code edits needed.
 
 ---

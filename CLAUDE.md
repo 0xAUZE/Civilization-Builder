@@ -55,7 +55,8 @@ Civilization/
 Agents/
   Citizen.cs              ← Struct: individual person
   Notable.cs              ← Leaders and named characters
-  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv
+  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv; per-tick citizen movement
+  CitizenRenderer.cs      ← Draws every citizen as a dot in one shared mesh (LateUpdate, read-only)
 
 Resources/
   ResourceSystem.cs       ← Per-tick resource income; writes GrowthBuffer
@@ -97,6 +98,7 @@ GameSettings   ← Single GameSettings asset
 - **Grid**: child Tilemaps — **Tilemap** (terrain, order 0), **TerritoryTilemap** (order 1), **HoverOverlay** (order 2)
 - **WorldSystem**: all simulation systems + `MapInputHandler` + `CivPlacementController`
 - **WorldMapController**: standalone GameObject for camera/hover
+- **CitizenRenderer**: standalone GameObject (MeshFilter + MeshRenderer + `CitizenRenderer`), sorting order 3
 - **Canvas**: five panels + **Dock** (`DockController` hides/shows panels via CanvasGroup and positions them)
 
 The target layout and the list of wiring steps still outstanding live in `resume.md` and `Docs/scene-wiring-checklist.md` — the saved scene currently lags the code.

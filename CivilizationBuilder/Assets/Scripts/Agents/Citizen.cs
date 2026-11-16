@@ -1,12 +1,21 @@
 // Runtime citizen record. Lives in a flat array inside CitizenManager — never a GameObject.
+// CitizenRenderer draws every living citizen as one quad in a single shared mesh.
 // Traits are derived deterministically from Seed, so any citizen can be reconstructed
 // from its seed alone (the basis for on-demand materialization by god powers).
 public struct Citizen
 {
     public uint  Seed;                 // deterministic generation key
     public int   CivId;                // owning civ; -1 when slot is free
-    public short TileX;
+    public short TileX;                // tile the citizen stands on (always the tile containing Pos)
     public short TileY;
+    // World-space position in tile units (tile + a sub-tile offset, so several citizens can
+    // share one tile without overlapping). Pos is where the citizen is as of the latest tick;
+    // Prev is where they were one tick earlier. CitizenRenderer blends Prev → Pos between
+    // ticks so movement looks smooth even though the simulation only steps once per tick.
+    public float PosX;
+    public float PosY;
+    public float PrevX;
+    public float PrevY;
     public float TraitAggression;      // [0,1] — influences state decisions and AI hooks
     public float TraitFaith;           // [0,1] — influences conversion events (Step C)
     public float TraitIndustriousness; // [0,1] — influences working/idle ratio

@@ -37,5 +37,8 @@ public class TickSystem : MonoBehaviour
     public void Resume() => SetSpeed(1f);
 
     public int TickCount => _tickCount;
+    // How far we are through the current tick, 0 → 1. Rendering code uses this to
+    // interpolate between tick states; it freezes automatically while paused.
+    public float TickProgress => Mathf.Clamp01(_elapsed / secondsPerTick);
     public bool IsPaused => _speedMultiplier == 0f;
 }

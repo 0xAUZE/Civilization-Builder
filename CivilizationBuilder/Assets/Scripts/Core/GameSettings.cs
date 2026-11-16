@@ -42,4 +42,8 @@ public class GameSettings : ScriptableObject
     public int MaxCitizens = 10000;
     [Tooltip("Divide citizen array into this many buckets; one bucket updates per tick")]
     public int CitizenBatchDivisor = 10;
+    [Tooltip("Chance per tick that a citizen steps to an adjacent tile of their own territory (working citizens move half as often)")]
+    [Range(0f, 1f)] public float CitizenMoveChance = 0.35f;
+    [Tooltip("Width of a citizen's dot on the map, in tiles")]
+    public float CitizenDotSize = 0.25f;
 }

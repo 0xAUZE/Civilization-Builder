@@ -8,11 +8,32 @@ public class CitizenManager : MonoBehaviour
 {
     [SerializeField] private GameSettings       settings;
     [SerializeField] private CivilizationManager civManager;
+    [SerializeField] private WorldMap            worldMap; // tile ownership lookups for movement
 
     // Flat array — all civs' citizens in one allocation, indexed by slot number.
     private Citizen[]  _citizens;
     // Free slot pool: pop a slot to allocate a citizen, push it back on death.
     private Stack<int> _freeSlots;
+    // One past the highest slot ever handed out. Low slots are allocated first, so loops
+    // over "all citizens" can stop here instead of walking the whole MaxCitizens array.
+    private int _slotHighWater;
+
+    // Read-only view of every slot that has ever been used (check Alive on each entry).
+    // ReadOnlySpan is a window onto the array: no copy is made, and callers cannot
+    // write through it — so CitizenRenderer can read positions without owning the data.
+    public System.ReadOnlySpan<Citizen> Slots =>
+        new System.ReadOnlySpan<Citizen>(_citizens, 0, _slotHighWater);
+
+    // Per-civ territory as an indexable list (HashSet has no random access), used to pick
+    // spawn tiles. Rebuilt lazily whenever its size no longer matches civ.Territory.
+    private readonly Dictionary<int, List<Vector2Int>> _territoryCache = new();
+
+    // The 8 surrounding tiles, used for wandering steps
+    private static readonly Vector2Int[] NeighborOffsets =
+    {
+        new( 1, 0), new( 1, 1), new(0,  1), new(-1,  1),
+        new(-1, 0), new(-1,-1), new(0, -1), new( 1, -1),
+    };
 
     // Per-civ population counts, updated incrementally to avoid O(n) scans on every read.
     private Dictionary<int, int> _civPopulations = new();
@@ -68,6 +89,14 @@ public class CitizenManager : MonoBehaviour
 
     private void OnTick(TickEvent e)
     {
+        // Movement runs for EVERY citizen each tick (not time-sliced like the state logic
+        // below) so the renderer always has a fresh Prev → Pos pair to interpolate.
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (c.Alive) MoveCitizen(ref c, (uint)e.TickCount);
+        }
+
         int end = Mathf.Min(_batchCursor + _batchSize, settings.MaxCitizens);
         for (int i = _batchCursor; i < end; i++)
         {
@@ -112,14 +141,137 @@ public class CitizenManager : MonoBehaviour
         }
         else if (rareRoll < migThreshold)
         {
-            // Move the citizen to their civ's capital; a future phase can pick a smarter destination.
+            // Head for the civ's capital. No teleport: while the state is Migrating,
+            // MoveCitizen walks them one tile per tick toward it (until the next state roll).
             var from = new Vector2Int(c.TileX, c.TileY);
             var to   = civManager.GetCiv(c.CivId)?.Capital ?? from;
             EventBus.Publish(new CitizenMigratedEvent(c.CivId, from, to));
-            c.TileX = (short)to.x;
-            c.TileY = (short)to.y;
             c.State = (byte)AgentState.Migrating;
         }
+    }
+
+    // ── Movement ──────────────────────────────────────────────────────────────
+
+    // One movement step. Citizens only ever step onto an adjacent tile their own civ owns,
+    // so they never cross water or wander into foreign land.
+    private void MoveCitizen(ref Citizen c, uint tick)
+    {
+        // Last tick's position becomes the interpolation start, even if we stand still
+        c.PrevX = c.PosX;
+        c.PrevY = c.PosY;
+
+        var here = new Vector2Int(c.TileX, c.TileY);
+
+        // Stranded: the tile under them was lost (flood, conquest, civil war) or they were
+        // placed just outside the border. Walk back to the nearest tile their civ owns.
+        if (!IsOwnedBy(here, c.CivId))
+        {
+            var civ = civManager.GetCiv(c.CivId);
+            if (civ == null || civ.Territory.Count == 0) return;
+            PlaceOnTile(ref c, FindNearestOwnedTile(civ, here), tick);
+            return;
+        }
+
+        // Independent roll per citizen per tick (different prime than UpdateCitizenState
+        // so movement doesn't correlate with the state roll).
+        uint r = Hash(c.Seed ^ (tick * 0x9E3779B1u));
+
+        if (c.State == (byte)AgentState.Migrating)
+        {
+            var capital = civManager.GetCiv(c.CivId)?.Capital ?? here;
+            if (here != capital && TryStepToward(here, capital, c.CivId, out var step))
+                PlaceOnTile(ref c, step, r);
+            return;
+        }
+
+        // Working citizens stay put more; everyone else wanders at the base chance
+        float chance = settings.CitizenMoveChance;
+        if (c.State == (byte)AgentState.Working) chance *= 0.5f;
+        if ((r & 0xFFFF) / 65535f >= chance) return;
+
+        // Try the 8 neighbors starting from a random direction; take the first owned one
+        int start = (int)((r >> 16) & 7u);
+        for (int i = 0; i < 8; i++)
+        {
+            var next = here + NeighborOffsets[(start + i) & 7];
+            if (!IsOwnedBy(next, c.CivId)) continue;
+            PlaceOnTile(ref c, next, r);
+            return;
+        }
+    }
+
+    // Greedy step: the owned neighbor that gets closest to target, if any is closer than here
+    private bool TryStepToward(Vector2Int here, Vector2Int target, int civId, out Vector2Int step)
+    {
+        step = here;
+        int best = (target - here).sqrMagnitude;
+        foreach (var offset in NeighborOffsets)
+        {
+            var next = here + offset;
+            int dist = (target - next).sqrMagnitude;
+            if (dist >= best || !IsOwnedBy(next, civId)) continue;
+            best = dist;
+            step = next;
+        }
+        return step != here;
+    }
+
+    // Puts the citizen on a tile at a pseudo-random spot inside it. The 0.15–0.85 range
+    // keeps dots off the tile edges so they read as "on" the tile.
+    private static void PlaceOnTile(ref Citizen c, Vector2Int tile, uint salt)
+    {
+        uint h = Hash(c.Seed ^ (salt * 2246822519u));
+        c.TileX = (short)tile.x;
+        c.TileY = (short)tile.y;
+        c.PosX  = tile.x + 0.15f + 0.7f * ((h & 0xFFFF) / 65535f);
+        c.PosY  = tile.y + 0.15f + 0.7f * ((h >> 16)    / 65535f);
+    }
+
+    // GetTile returns null off-map; `?.` then yields null, which never equals civId
+    private bool IsOwnedBy(Vector2Int pos, int civId) =>
+        worldMap.GetTile(pos)?.OwnerCivId == civId;
+
+    private List<Vector2Int> GetTerritoryList(Civilization civ)
+    {
+        if (!_territoryCache.TryGetValue(civ.Id, out var list))
+            _territoryCache[civ.Id] = list = new List<Vector2Int>();
+
+        // Cheap staleness check: territory changed size since we last copied it
+        if (list.Count != civ.Territory.Count)
+        {
+            list.Clear();
+            list.AddRange(civ.Territory);
+        }
+        return list;
+    }
+
+    // Random tile the civ owns; falls back to the capital for a civ with no land yet
+    private Vector2Int PickSpawnTile(Civilization civ)
+    {
+        var list = GetTerritoryList(civ);
+        if (list.Count == 0) return civ.Capital;
+
+        var tile = list[Random.Range(0, list.Count)];
+        if (IsOwnedBy(tile, civ.Id)) return tile;
+
+        // Same size but different tiles (one lost, one gained) — force a rebuild and retry
+        list.Clear();
+        list.AddRange(civ.Territory);
+        return list.Count > 0 ? list[Random.Range(0, list.Count)] : civ.Capital;
+    }
+
+    private static Vector2Int FindNearestOwnedTile(Civilization civ, Vector2Int from)
+    {
+        var best     = civ.Capital;
+        int bestDist = int.MaxValue;
+        foreach (var tile in civ.Territory)
+        {
+            int dist = (tile - from).sqrMagnitude;
+            if (dist >= bestDist) continue;
+            bestDist = dist;
+            best     = tile;
+        }
+        return best;
     }
 
     // Returns the new Priest's name if one was promoted, or empty string if the civ already has one.
@@ -187,7 +339,9 @@ public class CitizenManager : MonoBehaviour
     public void SeedNewCiv(Civilization civ) => SeedCiv(civ);
 
     // Called by CivPlacementController each time the player clicks to add one citizen.
-    public void AddCitizen(Civilization civ) => SpawnCitizens(civ, 1);
+    // The citizen appears on the clicked tile; if that tile is just outside the kingdom's
+    // border, the stranded check in MoveCitizen walks them in on the next tick.
+    public void AddCitizen(Civilization civ, Vector2Int tile) => SpawnCitizens(civ, 1, tile);
 
     private void SeedCiv(Civilization civ)
     {
@@ -211,13 +365,25 @@ public class CitizenManager : MonoBehaviour
     public void TransferCitizens(Civilization from, Civilization to, int count)
     {
         int moved = 0;
-        for (int i = 0; i < settings.MaxCitizens && moved < count; i++)
+
+        // Pass 1: the people already living on the seceding land defect first — they
+        // simply change allegiance where they stand.
+        for (int i = 0; i < _slotHighWater && moved < count; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != from.Id) continue;
+            if (!IsOwnedBy(new Vector2Int(c.TileX, c.TileY), to.Id)) continue;
+            c.CivId = to.Id;
+            moved++;
+        }
+
+        // Pass 2: not enough residents — anyone else makes up the numbers. They keep their
+        // position; MoveCitizen sees them as stranded and walks them to the new civ's land.
+        for (int i = 0; i < _slotHighWater && moved < count; i++)
         {
             ref Citizen c = ref _citizens[i];
             if (!c.Alive || c.CivId != from.Id) continue;
             c.CivId = to.Id;
-            c.TileX = (short)to.Capital.x;
-            c.TileY = (short)to.Capital.y;
             moved++;
         }
 
@@ -233,13 +399,16 @@ public class CitizenManager : MonoBehaviour
 
     // ── Spawning / killing ────────────────────────────────────────────────────
 
-    private void SpawnCitizens(Civilization civ, int count)
+    // `Vector2Int? at` is a nullable struct: null means "no specific tile — pick a random
+    // tile the civ owns" (births); a value pins the spawn to that tile (player placement).
+    private void SpawnCitizens(Civilization civ, int count, Vector2Int? at = null)
     {
         int spawned = 0;
         while (spawned < count && _freeSlots.Count > 0)
         {
             int slot = _freeSlots.Pop();
-            InitCitizenSlot(slot, civ);
+            if (slot >= _slotHighWater) _slotHighWater = slot + 1;
+            InitCitizenSlot(slot, civ, at ?? PickSpawnTile(civ));
             spawned++;
         }
 
@@ -250,7 +419,7 @@ public class CitizenManager : MonoBehaviour
         civ.Population = _civPopulations[civ.Id];
     }
 
-    private void InitCitizenSlot(int slot, Civilization civ)
+    private void InitCitizenSlot(int slot, Civilization civ, Vector2Int tile)
     {
         // Salt combines slot index and civ ID so two civs never share seeds for the same slot.
         uint seed = Hash((uint)(slot * 2654435761u) ^ (uint)(civ.Id * 1234567891));
@@ -258,14 +427,18 @@ public class CitizenManager : MonoBehaviour
         {
             Seed                 = seed,
             CivId                = civ.Id,
-            TileX                = (short)civ.Capital.x,
-            TileY                = (short)civ.Capital.y,
             TraitAggression      = (Hash(seed ^ 1u) & 0xFFFF) / 65535f,
             TraitFaith           = (Hash(seed ^ 2u) & 0xFFFF) / 65535f,
             TraitIndustriousness = (Hash(seed ^ 3u) & 0xFFFF) / 65535f,
             State                = (byte)AgentState.Idle,
             Alive                = true,
         };
+
+        // Position within the tile, then Prev = Pos so a newborn doesn't slide in from (0,0)
+        ref Citizen c = ref _citizens[slot];
+        PlaceOnTile(ref c, tile, (uint)slot);
+        c.PrevX = c.PosX;
+        c.PrevY = c.PosY;
     }
 
     private void KillOneCitizen(Civilization civ)

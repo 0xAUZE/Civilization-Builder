@@ -43,7 +43,7 @@ public class CivPlacementController : MonoBehaviour
         {
             var owner = civManager.GetCiv(tile.OwnerCivId);
             if (owner != null && !owner.IsCollapsed)
-                citizenManager.AddCitizen(owner);
+                citizenManager.AddCitizen(owner, tilePos);
             return;
         }
 
@@ -51,14 +51,14 @@ public class CivPlacementController : MonoBehaviour
         var nearest = FindNearestKingdom(tilePos);
         if (nearest != null)
         {
-            citizenManager.AddCitizen(nearest);
+            citizenManager.AddCitizen(nearest, tilePos);
             return;
         }
 
         // Nothing in range — spawn a new kingdom here, then seat the first citizen
         var newCiv = civManager.SpawnNewCiv(tilePos);
         if (newCiv != null)
-            citizenManager.AddCitizen(newCiv);
+            citizenManager.AddCitizen(newCiv, tilePos);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
