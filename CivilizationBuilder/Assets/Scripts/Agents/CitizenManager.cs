@@ -14,6 +14,7 @@ public class CitizenManager : MonoBehaviour
     private const byte  StartingLoyalty      = 60;  // newborns and placed citizens: mildly loyal
     private const byte  DefectorLoyalty      = 75;  // rebels start out keen on the king they chose
     private const float PersonalLoyaltyBias  = 25f; // × (faith − aggression): the devout are easier to please
+    private const float AtWorkShuffleChance  = 0.15f; // chance per tick a worker shifts position near their workplace
 
     // Flat array — all civs' citizens in one allocation, indexed by slot number.
     private Citizen[]  _citizens;
@@ -108,7 +109,7 @@ public class CitizenManager : MonoBehaviour
             ref Citizen c = ref _citizens[i];
             if (!c.Alive) continue;
             UpdateCitizenState(ref c, (uint)e.TickCount);
-            UpdateLoyalty(ref c);
+            UpdateCityLife(ref c, (uint)e.TickCount);
         }
 
         // Wrap cursor — each full cycle ("sweep") visits every citizen once.
@@ -126,25 +127,55 @@ public class CitizenManager : MonoBehaviour
         }
     }
 
-    // Moves one citizen's loyalty a step toward what their city's conditions justify,
-    // then reports it so the city can average its residents.
-    private void UpdateLoyalty(ref Citizen c)
+    // A citizen's once-per-sweep dealings with their city: review their job, drift their
+    // loyalty, and report both so the city can take its census.
+    private void UpdateCityLife(ref Citizen c, uint tick)
     {
         if (citySystem == null) return;
 
-        // Citizens standing outside any district (e.g. stranded) keep their loyalty as-is
+        // Citizens standing outside any district (e.g. stranded) are left as they are
         var city = citySystem.GetCityAt(new Vector2Int(c.TileX, c.TileY), c.CivId);
         if (city == null) return;
 
-        // Same conditions, different people: the faithful forgive more, the aggressive less
+        UpdateJob(ref c, city, tick);
+        UpdateLoyalty(ref c, city);
+        citySystem.ReportSample(city, c.Loyalty, c.Job);
+    }
+
+    private void UpdateJob(ref Citizen c, City city, uint tick)
+    {
+        // A job belongs to the city that offered it. If the workplace is no longer in this
+        // city's district (they changed city, the district was redrawn, the land was lost),
+        // the job is gone and they start again here.
+        if (c.Job != CitizenJob.None && c.WorkX >= 0 &&
+            citySystem.GetCityAt(new Vector2Int(c.WorkX, c.WorkY), c.CivId) != city)
+        {
+            c.Job = CitizenJob.None;
+        }
+
+        var  workTile = new Vector2Int(c.WorkX, c.WorkY);
+        uint roll     = Hash(c.Seed ^ (tick * 0x85EBCA6Bu)); // own prime: independent of the other rolls
+
+        // `ref workTile` lets ReviewJob overwrite our local when it assigns a new workplace
+        c.Job = citySystem.ReviewJob(city, c.Job, c.TraitAggression, c.TraitIndustriousness, roll, ref workTile);
+
+        if (c.Job == CitizenJob.None) workTile = CitySystem.NoWorkTile;
+        c.WorkX = (short)workTile.x;
+        c.WorkY = (short)workTile.y;
+    }
+
+    // Moves one citizen's loyalty a step toward what their city's conditions justify.
+    private void UpdateLoyalty(ref Citizen c, City city)
+    {
+        // Same conditions, different people: the faithful forgive more, the aggressive less,
+        // and those with no work resent the king for it.
         float target = city.LoyaltyTarget + (c.TraitFaith - c.TraitAggression) * PersonalLoyaltyBias;
+        if (c.Job == CitizenJob.None) target -= settings.UnemployedLoyaltyPenalty;
         target = Mathf.Clamp(target, 0f, 100f);
 
         // MoveTowards changes the value by at most the given step — loyalty has inertia
         float next = Mathf.MoveTowards(c.Loyalty, target, settings.LoyaltyDriftPerSweep);
         c.Loyalty  = (byte)Mathf.RoundToInt(next);
-
-        citySystem.ReportLoyaltySample(city, c.Loyalty);
     }
 
     // Shifts loyalty for a civ's citizens at once (god powers). Pass cityId to affect only
@@ -245,6 +276,38 @@ public class CitizenManager : MonoBehaviour
             if (here != capital && TryStepToward(here, capital, c.CivId, out var step))
                 PlaceOnTile(ref c, step, r);
             return;
+        }
+
+        // Employed with a workplace: commute to it, then potter about within a tile of it
+        if (c.Job != CitizenJob.None && c.WorkX >= 0)
+        {
+            var work = new Vector2Int(c.WorkX, c.WorkY);
+
+            // sqrMagnitude ≤ 2 means "the work tile or one of its 8 neighbors"
+            if ((work - here).sqrMagnitude > 2)
+            {
+                if (TryStepToward(here, work, c.CivId, out var commute))
+                {
+                    PlaceOnTile(ref c, commute, r);
+                    return;
+                }
+                // Blocked (water or a border in the way) → fall through and wander, which
+                // usually shakes them loose to a tile with a clear line next tick
+            }
+            else
+            {
+                if ((r & 0xFFFF) / 65535f >= AtWorkShuffleChance) return;
+
+                int first = (int)((r >> 16) & 7u);
+                for (int i = 0; i < 8; i++)
+                {
+                    var next = here + NeighborOffsets[(first + i) & 7];
+                    if ((work - next).sqrMagnitude > 2 || !IsOwnedBy(next, c.CivId)) continue;
+                    PlaceOnTile(ref c, next, r);
+                    return;
+                }
+                return;
+            }
         }
 
         // Working citizens stay put more; everyone else wanders at the base chance
@@ -528,6 +591,10 @@ public class CitizenManager : MonoBehaviour
     {
         c.CivId   = to.Id;
         c.Loyalty = DefectorLoyalty;
+        // Their old job was with the old kingdom; the new capital's job board takes over
+        c.Job   = CitizenJob.None;
+        c.WorkX = -1;
+        c.WorkY = -1;
     }
 
     // ── Spawning / killing ────────────────────────────────────────────────────
@@ -564,6 +631,9 @@ public class CitizenManager : MonoBehaviour
             TraitFaith           = (Hash(seed ^ 2u) & 0xFFFF) / 65535f,
             TraitIndustriousness = (Hash(seed ^ 3u) & 0xFFFF) / 65535f,
             Loyalty              = StartingLoyalty,
+            Job                  = CitizenJob.None,
+            WorkX                = -1, // no workplace until their city gives them a job
+            WorkY                = -1,
             State                = (byte)AgentState.Idle,
             Alive                = true,
         };

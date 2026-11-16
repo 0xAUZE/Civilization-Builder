@@ -28,6 +28,10 @@ public class ResourceSystem : MonoBehaviour
         EventBus.Publish(new ResourcesTickedEvent());
     }
 
+    // Lerp(a, b, t) blends from a (t = 0) to b (t = 1): unstaffed share → full yield
+    private float StaffingMultiplier(Civilization civ, CitizenJob job) =>
+        Mathf.Lerp(settings.UnstaffedYieldShare, 1f, civ.JobStaffing[(int)job]);
+
     private void ProcessCiv(Civilization civ)
     {
         float food = 0f, gold = 0f, production = 0f, science = 0f;
@@ -42,11 +46,20 @@ public class ResourceSystem : MonoBehaviour
             science    += data.ScienceYield;
         }
 
+        // Land only yields in full when people work it. Every tile gives UnstaffedYieldShare
+        // of its yield regardless; the rest scales with how well the matching job is staffed
+        // (Civilization.JobStaffing, 0–1, refreshed by CitySystem each sweep).
+        food       *= StaffingMultiplier(civ, CitizenJob.Farmer);
+        production *= StaffingMultiplier(civ, CitizenJob.Labourer);
+        gold       *= StaffingMultiplier(civ, CitizenJob.Merchant);
+        science    *= StaffingMultiplier(civ, CitizenJob.Scholar);
+
         // Apply disaster or god-power food modifier before anything downstream reads the yield.
         food *= civ.FoodModifier;
 
-        // Military strength derived from territory size and population — war checks always see fresh values
-        civ.MilitaryStrength = civ.Territory.Count + civ.Population * 0.01f;
+        // Military strength: land held plus the soldiers under arms — war checks always see fresh values
+        civ.MilitaryStrength = civ.Territory.Count
+                             + civ.JobCounts[(int)CitizenJob.Soldier] * settings.StrengthPerSoldier;
 
         // Cache per-tick income so UI and god powers can read without recalculating
         civ.FoodIncome       = food;

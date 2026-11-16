@@ -30,6 +30,12 @@ MonoBehaviour:
   LoyaltyDriftPerSweep: 5
   SecessionLoyaltyThreshold: 30
   SecessionUnrestSweeps: 5
+  WorkersPerYieldPoint: 6
+  UnstaffedYieldShare: 0.5
+  SoldierSharePeace: 0.05
+  SoldierShareWar: 0.25
+  StrengthPerSoldier: 0.1
+  UnemployedLoyaltyPenalty: 8
   DisasterChancePerTick: 0.005
   DisasterFamineDuration: 20
   DisasterFoodModifier: 0.3

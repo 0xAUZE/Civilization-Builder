@@ -42,6 +42,20 @@ public class GameSettings : ScriptableObject
     [Tooltip("Consecutive sweeps of unrest before an ambitious prince secedes")]
     public int   SecessionUnrestSweeps = 5;
 
+    [Header("Jobs")]
+    [Tooltip("Workers one point of tile yield can usefully employ (sets each city's job capacity)")]
+    public float WorkersPerYieldPoint = 6f;
+    [Tooltip("Share of a tile's yield earned with nobody working it; the rest scales with staffing")]
+    [Range(0f, 1f)] public float UnstaffedYieldShare = 0.5f;
+    [Tooltip("Share of each city's residents called up as soldiers in peacetime")]
+    [Range(0f, 1f)] public float SoldierSharePeace = 0.05f;
+    [Tooltip("Share of each city's residents called up as soldiers while the kingdom is at war")]
+    [Range(0f, 1f)] public float SoldierShareWar = 0.25f;
+    [Tooltip("Military strength each soldier adds (on top of 1 per owned tile)")]
+    public float StrengthPerSoldier = 0.1f;
+    [Tooltip("Loyalty points an unemployed citizen's target is lowered by")]
+    public float UnemployedLoyaltyPenalty = 8f;
+
     [Header("Disasters")]
     public float DisasterChancePerTick  = 0.005f; // probability per active civ per tick
     public int   DisasterFamineDuration = 20;     // ticks until famine disaster FoodModifier is restored

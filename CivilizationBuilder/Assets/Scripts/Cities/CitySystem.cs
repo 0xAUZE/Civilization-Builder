@@ -41,6 +41,23 @@ public class CitySystem : MonoBehaviour
     // Fraction of corruption the parent keeps after a secession (the schism vents pressure)
     private const float PostSecessionCorruption  = 0.5f;
 
+    // ── Job board tuning ──────────────────────────────────────────────────────
+    private const int   FirstYieldJob          = (int)CitizenJob.Farmer;  // yield jobs are the
+    private const int   LastYieldJob           = (int)CitizenJob.Scholar; // contiguous range 1–4
+    private const float GoodWorkTileYield      = 1f;   // a tile is a workplace for a job at this yield or better
+    private const float FarmerWeight           = 2f;   // food is staffed ahead of everything else…
+    private const float FamineFarmerBoost      = 2f;   // …and doubly so when the kingdom is hungry
+    private const float LazyIndustriousness    = 0.25f;
+    private const float AggressiveSoldierTrait = 0.6f;
+    private const float SoldierPreference      = 0.5f;
+
+    // Sentinel work tile meaning "no fixed workplace" (stored as WorkX = -1 on the citizen)
+    public static readonly Vector2Int NoWorkTile = new(-1, -1);
+
+    // Scratch arrays for UpdateKingdomWorkforce — fields so the sweep doesn't allocate
+    private readonly int[] _workerTotals   = new int[CitizenJobs.Count];
+    private readonly int[] _capacityTotals = new int[CitizenJobs.Count];
+
     private static readonly string[] NamePrefixes =
         { "Ash", "Bel", "Cor", "Dun", "Elm", "Fair", "Gold", "High", "Iron", "King",
           "Lake", "Mar", "North", "Oak", "Port", "Red", "Stone", "Thorn", "West", "Wolf" };
@@ -218,18 +235,23 @@ public class CitySystem : MonoBehaviour
 
     // ── Loyalty ───────────────────────────────────────────────────────────────
 
-    // Called by CitizenManager for each citizen it processes during the loyalty sweep
-    public void ReportLoyaltySample(City city, int loyalty)
+    // Called by CitizenManager for each citizen it processes during the sweep, after it has
+    // updated that citizen's loyalty and job
+    public void ReportSample(City city, int loyalty, CitizenJob job)
     {
         city.SampleCount++;
         city.SampleLoyaltySum += loyalty;
+        city.SampleJobs[(int)job]++;
     }
 
     // Called by CitizenManager when its time-sliced sweep has visited every citizen once.
-    // Folds the samples into city stats, refreshes targets, then resolves secessions.
+    // Folds the samples into city stats, posts the next job board, refreshes loyalty
+    // targets, then resolves secessions.
     public void CompleteLoyaltySweep()
     {
         List<City> seceding = null; // allocated only on the rare sweep where a city rebels
+
+        SurveyDistricts();
 
         for (int i = 0; i < _cities.Count; i++)
         {
@@ -245,6 +267,16 @@ public class CitySystem : MonoBehaviour
                 city.Loyalty = (float)city.SampleLoyaltySum / city.SampleCount;
             city.SampleCount      = 0;
             city.SampleLoyaltySum = 0;
+
+            // The sweep's head-count replaces the running Occupied tally. The tally is
+            // adjusted live as citizens take and leave jobs, but it can't see deaths or
+            // people who moved away — the census corrects that drift every sweep.
+            for (int j = 0; j < CitizenJobs.Count; j++)
+            {
+                city.Occupied[j]   = city.SampleJobs[j];
+                city.SampleJobs[j] = 0;
+            }
+            PostJobBoard(city, civ);
 
             // A prince who died is succeeded by a citizen of the city
             if (!city.IsCapital && (city.Governor == null || !city.Governor.IsAlive))
@@ -263,6 +295,8 @@ public class CitySystem : MonoBehaviour
             if (city.UnrestSweeps >= settings.SecessionUnrestSweeps && PrinceWouldRebel(city))
                 (seceding ??= new List<City>()).Add(city); // `??=` creates the list on first use
         }
+
+        UpdateKingdomWorkforce();
 
         if (seceding == null) return;
 
@@ -300,6 +334,198 @@ public class CitySystem : MonoBehaviour
         }
 
         return Mathf.Clamp(target, 0f, 100f);
+    }
+
+    // ── Jobs ──────────────────────────────────────────────────────────────────
+    //
+    // The city, not the citizen, decides how much of each kind of work is on offer:
+    //   1. SurveyDistricts  — total each district's terrain yields → Capacity per job.
+    //   2. PostJobBoard     — share the city's residents out across the jobs → Openings.
+    //   3. ReviewJob        — each citizen, on their sweep visit, keeps their job, loses it
+    //                         (job over-subscribed), or takes the opening most short of hands.
+    // Citizens never score every possible task themselves, which keeps this cheap at 10,000.
+
+    // Totals every district's yields and collects the tiles that suit each job.
+    // One pass over all owned tiles, once per sweep.
+    private void SurveyDistricts()
+    {
+        foreach (var city in _cities)
+        {
+            if (city.IsDestroyed) continue;
+            for (int j = 0; j < CitizenJobs.Count; j++)
+            {
+                city.DistrictYield[j] = 0f;
+                city.WorkTiles[j].Clear();
+            }
+        }
+
+        foreach (var civ in civManager.ActiveCivs)
+        {
+            foreach (var pos in civ.Territory)
+            {
+                var info = worldMap.GetTile(pos);
+                if (info?.Data == null) continue;
+                if (info.CityId < 0 || info.CityId >= _cities.Count) continue;
+
+                var city = _cities[info.CityId];
+                if (city.IsDestroyed || city.CivId != civ.Id) continue;
+
+                AddTileToJob(city, CitizenJob.Farmer,   info.Data.FoodYield,       pos);
+                AddTileToJob(city, CitizenJob.Labourer, info.Data.ProductionYield, pos);
+                AddTileToJob(city, CitizenJob.Merchant, info.Data.GoldYield,       pos);
+                AddTileToJob(city, CitizenJob.Scholar,  info.Data.ScienceYield,    pos);
+            }
+        }
+    }
+
+    private static void AddTileToJob(City city, CitizenJob job, float yield, Vector2Int pos)
+    {
+        city.DistrictYield[(int)job] += yield;
+        // Only tiles that are actually good at this (yield ≥ 1) become workplaces, so farmers
+        // gather on plains and labourers in forests rather than everyone working everywhere.
+        if (yield >= GoodWorkTileYield) city.WorkTiles[(int)job].Add(pos);
+    }
+
+    private void PostJobBoard(City city, Civilization civ)
+    {
+        int workforce = city.Population;
+
+        // Soldiers are called up first: a fixed share of residents, larger in wartime
+        float soldierShare = civ.AtWarWith.Count > 0 ? settings.SoldierShareWar : settings.SoldierSharePeace;
+        int   soldiers     = Mathf.RoundToInt(workforce * soldierShare);
+        city.Capacity[(int)CitizenJob.Soldier] = soldiers;
+        city.Openings[(int)CitizenJob.Soldier] = soldiers;
+
+        int remaining = workforce - soldiers;
+
+        // Capacity: how many workers each job could usefully employ here.
+        // Demand:   capacity weighted by need — food comes first, doubly so in a famine.
+        bool  hungry      = civ.FoodIncome <= 0f || civ.FamineTicks > 0;
+        float totalDemand = 0f;
+        for (int j = FirstYieldJob; j <= LastYieldJob; j++)
+        {
+            city.Capacity[j] = Mathf.CeilToInt(city.DistrictYield[j] * settings.WorkersPerYieldPoint);
+            totalDemand     += city.Capacity[j] * JobWeight(j, hungry);
+        }
+
+        // Share the remaining workforce out in proportion to demand, never past capacity
+        int assigned = 0;
+        for (int j = FirstYieldJob; j <= LastYieldJob; j++)
+        {
+            int share = totalDemand > 0f
+                ? Mathf.FloorToInt(remaining * city.Capacity[j] * JobWeight(j, hungry) / totalDemand)
+                : 0;
+            city.Openings[j] = Mathf.Min(city.Capacity[j], share);
+            assigned        += city.Openings[j];
+        }
+
+        // Rounding (and jobs that hit capacity) leave people over — give them to whichever
+        // jobs still have room, farmers first. Anyone left after that is unemployed.
+        int left = remaining - assigned;
+        for (int j = FirstYieldJob; j <= LastYieldJob && left > 0; j++)
+        {
+            int extra = Mathf.Min(left, city.Capacity[j] - city.Openings[j]);
+            city.Openings[j] += extra;
+            left             -= extra;
+        }
+    }
+
+    private static float JobWeight(int job, bool hungry)
+    {
+        if (job != (int)CitizenJob.Farmer) return 1f;
+        return hungry ? FarmerWeight * FamineFarmerBoost : FarmerWeight;
+    }
+
+    // Called by CitizenManager for each citizen on their sweep visit. Returns the job the
+    // citizen holds afterwards; workTile is updated when they take a new one.
+    // `roll` is a per-citizen random number so two citizens don't make identical choices.
+    public CitizenJob ReviewJob(City city, CitizenJob current, float aggression, float industriousness,
+                                uint roll, ref Vector2Int workTile)
+    {
+        if (current != CitizenJob.None)
+        {
+            // Still wanted → carry on
+            if (city.Occupied[(int)current] <= city.Openings[(int)current]) return current;
+
+            // More hands than openings (the city shrank, or its needs changed) → laid off
+            city.Occupied[(int)current]--;
+            city.Occupied[(int)CitizenJob.None]++;
+        }
+
+        // The idle take their time: unindustrious citizens skip half their chances to sign on
+        if (industriousness < LazyIndustriousness && (roll & 1u) == 0u) return CitizenJob.None;
+
+        // Take the job most short of hands, relative to how many it wants
+        CitizenJob best      = CitizenJob.None;
+        float      bestScore = 0f;
+        for (int j = FirstYieldJob; j <= (int)CitizenJob.Soldier; j++)
+        {
+            int gap = city.Openings[j] - city.Occupied[j];
+            if (gap <= 0) continue;
+
+            float score = (float)gap / city.Openings[j];
+            // The aggressive are drawn to soldiering
+            if (j == (int)CitizenJob.Soldier && aggression > AggressiveSoldierTrait) score += SoldierPreference;
+
+            if (score <= bestScore) continue;
+            bestScore = score;
+            best      = (CitizenJob)j;
+        }
+        if (best == CitizenJob.None) return CitizenJob.None;
+
+        city.Occupied[(int)best]++;
+        city.Occupied[(int)CitizenJob.None] = Mathf.Max(0, city.Occupied[(int)CitizenJob.None] - 1);
+        workTile = PickWorkTile(city, best, roll);
+        return best;
+    }
+
+    // Where a new worker goes: a random good tile for the job in this district. Scholars
+    // (no tile yields ≥ 1 science) and any job with no good tiles work at the city itself.
+    // Soldiers get NoWorkTile — they patrol the kingdom rather than stand at a post.
+    private static Vector2Int PickWorkTile(City city, CitizenJob job, uint roll)
+    {
+        if (job == CitizenJob.Soldier) return NoWorkTile;
+
+        var tiles = city.WorkTiles[(int)job];
+        if (tiles.Count == 0) return city.Tile;
+        return tiles[(int)((roll >> 8) % (uint)tiles.Count)];
+    }
+
+    // Rolls every city's job figures up to its kingdom: head-counts for the UI and military
+    // strength, and staffing levels (workers ÷ capacity) that ResourceSystem scales income by.
+    private void UpdateKingdomWorkforce()
+    {
+        foreach (var civ in civManager.ActiveCivs)
+        {
+            for (int j = 0; j < CitizenJobs.Count; j++)
+            {
+                _workerTotals[j]   = 0;
+                _capacityTotals[j] = 0;
+            }
+
+            bool anyResidents = false;
+            foreach (var city in _cities)
+            {
+                if (city.IsDestroyed || city.CivId != civ.Id) continue;
+                if (city.Population > 0) anyResidents = true;
+                for (int j = 0; j < CitizenJobs.Count; j++)
+                {
+                    _workerTotals[j]   += city.Occupied[j];
+                    _capacityTotals[j] += city.Capacity[j];
+                }
+            }
+
+            // No census yet (kingdom founded mid-sweep) → leave its defaults untouched
+            if (!anyResidents) continue;
+
+            for (int j = 0; j < CitizenJobs.Count; j++)
+            {
+                civ.JobCounts[j]   = _workerTotals[j];
+                civ.JobStaffing[j] = _capacityTotals[j] > 0
+                    ? Mathf.Clamp01((float)_workerTotals[j] / _capacityTotals[j])
+                    : 1f;
+            }
+        }
     }
 
     // ── Secession ─────────────────────────────────────────────────────────────

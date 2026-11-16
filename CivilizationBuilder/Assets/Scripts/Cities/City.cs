@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // A settlement inside a kingdom. Plain C# class (not a MonoBehaviour) — created, owned
@@ -28,9 +29,26 @@ public class City
     public float LoyaltyTarget { get; internal set; } = 60f; // where conditions are pulling residents
     public int   UnrestSweeps  { get; internal set; }        // consecutive sweeps below the secession threshold
 
-    // Running totals for the sweep in progress; folded into Population/Loyalty when it completes
+    // ── Job board ─────────────────────────────────────────────────────────────
+    // All arrays are indexed by (int)CitizenJob. CitySystem refreshes them each sweep.
+
+    // Most workers each job can usefully employ in this district (from its terrain yields)
+    public int[] Capacity { get; } = new int[CitizenJobs.Count];
+    // Positions the city is currently offering — its workforce shared out across the jobs
+    public int[] Openings { get; } = new int[CitizenJobs.Count];
+    // Residents holding each job right now; Occupied[(int)CitizenJob.None] = unemployed
+    public int[] Occupied { get; } = new int[CitizenJobs.Count];
+
+    public int Unemployed => Occupied[(int)CitizenJob.None];
+
+    // District yield totals per job, and the district tiles that are good for each job
+    internal readonly float[]            DistrictYield = new float[CitizenJobs.Count];
+    internal readonly List<Vector2Int>[] WorkTiles     = new List<Vector2Int>[CitizenJobs.Count];
+
+    // Running totals for the sweep in progress; folded into the public stats when it completes
     internal int SampleCount;
     internal int SampleLoyaltySum;
+    internal readonly int[] SampleJobs = new int[CitizenJobs.Count];
 
     public City(int id, string name, Vector2Int tile, int civId, bool isCapital)
     {
@@ -39,5 +57,9 @@ public class City
         Tile      = tile;
         CivId     = civId;
         IsCapital = isCapital;
+
+        // An array of lists starts out as an array of nulls — each list must be created
+        for (int i = 0; i < WorkTiles.Length; i++)
+            WorkTiles[i] = new List<Vector2Int>();
     }
 }

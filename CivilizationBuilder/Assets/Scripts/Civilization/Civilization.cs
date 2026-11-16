@@ -46,6 +46,14 @@ public class Civilization
     public float ProductionIncome { get; set; }
     public float ScienceIncome    { get; set; }
 
+    // ── Workforce (written by CitySystem each sweep; indexed by (int)CitizenJob) ──
+    // How fully each job's capacity is staffed across the kingdom, 0–1. Starts at 1 so a
+    // brand-new kingdom earns full yields until its first job census. ResourceSystem scales
+    // income by it; the Soldier and None entries are unused.
+    public float[] JobStaffing { get; } = { 1f, 1f, 1f, 1f, 1f, 1f };
+    // Citizens currently in each job; JobCounts[(int)CitizenJob.None] = unemployed
+    public int[]   JobCounts   { get; } = new int[CitizenJobs.Count];
+
     public CivAI AI { get; }
 
     public Civilization(int id, string name, Color color, Vector2Int capital, int startingPopulation)

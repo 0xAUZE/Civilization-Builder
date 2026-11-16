@@ -55,16 +55,17 @@ Civilization/
 Agents/
   Citizen.cs              ← Struct: individual person
   Notable.cs              ← Leaders and named characters
-  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv; per-tick citizen movement
+  CitizenJob.cs           ← Enum: None, Farmer, Labourer, Merchant, Scholar, Soldier
+  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv; per-tick movement; per-sweep job + loyalty updates
   CitizenRenderer.cs      ← Draws every citizen as a dot in one shared mesh (LateUpdate, read-only)
 
 Cities/
   City.cs                 ← Plain data class: tile, owning civ, governor (prince), loyalty aggregates
-  CitySystem.cs           ← Only class that creates/mutates cities: founding, districts, loyalty targets, secession
+  CitySystem.cs           ← Only class that creates/mutates cities: founding, districts, job board, loyalty targets, secession
   CityRenderer.cs         ← One SpriteRenderer marker per city (gold = capital), polled in LateUpdate
 
 Resources/
-  ResourceSystem.cs       ← Per-tick resource income; writes GrowthBuffer
+  ResourceSystem.cs       ← Per-tick resource income (scaled by job staffing); writes GrowthBuffer
 
 Eras/
   EraDefinition.cs        ← ScriptableObject (Stone Age, Bronze Age assets exist)
@@ -144,4 +145,7 @@ Current work state and next steps: see `resume.md`.
 
 - **ShaderGraph was missing from the initial manifest** — `com.unity.shadergraph: 17.3.0` was added manually. If a new contributor clones and gets safe mode errors about `UnityEditor.ShaderGraph`, that's the fix.
 - **New Input System only** — calling legacy `UnityEngine.Input` throws `InvalidOperationException` at runtime (not compile time). Use `UnityEngine.InputSystem` (`Mouse.current`, `Keyboard.current`). Details in `Docs/lessons-learned.md`.
+- **`GameSettings.asset` stores every field explicitly** — changing a default in `GameSettings.cs` does not change the asset. Tune values on the asset (Inspector), not in code.
+- **Play mode freezes while the Editor is unfocused** (`Application.runInBackground` is false). When testing through the Unity MCP server, set it to true at runtime first.
+- **`Docs/Assembly-CSharp/` is third-party reference source** (git-ignored). Read it for ideas only; never copy code from it into the project.
 - **The saved scene lags the code** — several post-MVP components are written but not yet attached/wired in `GameManager.unity`. See `Docs/scene-wiring-checklist.md` before debugging "missing" features.

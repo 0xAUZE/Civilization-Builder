@@ -103,7 +103,19 @@ public class CivInfoPanel : MonoBehaviour
             $"Science:     +{civ.ScienceIncome:F1}  Prod: +{civ.ProductionIncome:F1}\n" +
             $"Corruption:  {corruption}\n" +
             $"{warLine}" +
+            BuildJobLine(civ) +
             BuildCityLines(civ, leaderName);
+    }
+
+    // Head-count per job across the kingdom, e.g. "Farm 120  Labour 300 … Idle 45"
+    private static string BuildJobLine(Civilization civ)
+    {
+        var sb = new StringBuilder("\nJobs:  ");
+        // Start at 1 to list the real jobs first; index 0 (Idle = unemployed) goes last
+        for (int j = 1; j < CitizenJobs.Count; j++)
+            sb.Append($"{CitizenJobs.Labels[j]} {civ.JobCounts[j]:N0}   ");
+        sb.Append($"{CitizenJobs.Labels[0]} {civ.JobCounts[0]:N0}");
+        return sb.ToString();
     }
 
     // One line per city: governor, residents, and average loyalty. "(!)" marks a city

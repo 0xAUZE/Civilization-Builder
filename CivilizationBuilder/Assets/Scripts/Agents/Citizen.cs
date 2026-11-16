@@ -20,6 +20,9 @@ public struct Citizen
     public float TraitFaith;           // [0,1] — influences conversion events (Step C)
     public float TraitIndustriousness; // [0,1] — influences working/idle ratio
     public byte  Loyalty;              // 0–100 loyalty to the current king; drifts toward the city's LoyaltyTarget
+    public CitizenJob Job;             // taken from their city's job board; None = unemployed
+    public short WorkX;                // tile they walk to and work around; -1 = no fixed workplace
+    public short WorkY;                //   (soldiers patrol freely, the unemployed wander)
     public byte  State;                // cast to AgentState
     public bool  Alive;
 }

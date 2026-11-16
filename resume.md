@@ -144,6 +144,16 @@ Canvas
 - Player-placed kingdoms now get a leader (the founding citizen) — `CivPlacementController` calls `PromoteLeader`.
 - Known balance note: corruption saturates at 100 for any large kingdom, so large empires shed their ambitious princes' cities fairly reliably. Tune with the Cities/Loyalty block in `GameSettings` and the constants at the top of `CitySystem`.
 
+**Jobs (added 2026-11-15):** citizens work, and work affects income, military strength and loyalty.
+- **Job board** (`CitySystem`): once per sweep each city totals its district's terrain yields into `Capacity` per job (yield × `WorkersPerYieldPoint`), calls up soldiers first (`SoldierSharePeace` / `SoldierShareWar` of residents), then shares the remaining residents across Farmer / Labourer / Merchant / Scholar in proportion to capacity (farmers weighted ×2, ×4 when the kingdom is hungry) → `Openings`.
+- **Taking jobs** (`CitySystem.ReviewJob`, called from `CitizenManager.UpdateJob` on each citizen's sweep visit): keep the job if still wanted, get laid off if the job is over-subscribed, otherwise take the opening most short of hands (aggressive citizens lean to soldiering; unindustrious ones dawdle). `City.Occupied` is a live tally, re-counted from the sweep census.
+- **Going to work**: a new worker is given a work tile — a random district tile with yield ≥ 1 for that job (scholars and jobs with no good tile work at the city tile; soldiers have none and patrol). `MoveCitizen` walks them there and keeps them within one tile of it.
+- **Economy** (`ResourceSystem`): each yield × lerp(`UnstaffedYieldShare`, 1, `Civilization.JobStaffing[job]`). Military strength = tiles + soldiers × `StrengthPerSoldier`.
+- **Loyalty**: an unemployed citizen's loyalty target is lowered by `UnemployedLoyaltyPenalty`.
+- **UI**: a Jobs head-count line in the Civ panel.
+- Balance notes: with `WorkersPerYieldPoint` = 6 a kingdom's staffing climbed from ~0.1 to ~0.85 (farmers) over its first 400 ticks. At 3, everything was fully staffed with ~37% unemployed and secessions spiked. Population has no upkeep and grows until the global `MaxCitizens` cap, so very crowded kingdoms will still end up with unemployment.
+- Known gap: a kingdom can be placed on a Mountain tile (no food, no passable neighbours) and then starves.
+
 The Unity MCP server (`UnityMCP`, local scope, http://127.0.0.1:8080/mcp) is set up — start Claude Code from the repo root with the Unity Editor open and its bridge running. Visual tweaks happen in the single UITheme asset — no code edits needed.
 
 ---
