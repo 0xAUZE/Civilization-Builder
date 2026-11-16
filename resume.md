@@ -4,11 +4,11 @@
 
 ---
 
-## Current State (2026-11-15)
+## Current State (2026-11-16)
 
 **All original phases (1–10) are complete, and the scene matches the code.** Scene wiring was finished and verified in Play mode; `Docs/scene-wiring-checklist.md` is now a historical record.
 
-Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, and population food upkeep.
+Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, and ruler-driven corruption with kings and princes who die of old age.
 
 **Nothing is outstanding.** Open balance questions are listed under "Known balance notes".
 
@@ -38,7 +38,7 @@ Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no a
 
 ### Events in GameEvents.cs
 
-`TickEvent`, `CivExpandedEvent`, `CivTileLostEvent`, `CivRelocatedEvent`, `CivTrappedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `CityFoundedEvent`, `CitySecededEvent`, `CityLostEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `PlacementModeChangedEvent`, `CivSelectedEvent`, `NewCivSpawnedEvent`, `GodPowerUsedEvent`
+`TickEvent`, `CivExpandedEvent`, `CivTileLostEvent`, `CivRelocatedEvent`, `CivTrappedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `CityFoundedEvent`, `CitySecededEvent`, `CityLostEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `PrinceDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `PlacementModeChangedEvent`, `CivSelectedEvent`, `NewCivSpawnedEvent`, `GodPowerUsedEvent`
 
 ---
 
@@ -109,16 +109,26 @@ Canvas
 - The Civ panel shows net food with the grown / eaten breakdown.
 - The food bank (`Resources[Food]`) is clamped at zero and does not buffer famine.
 
+**Rulers, old age and corruption (added 2026-11-16):** corruption comes from the king, not from territory or gold.
+- Every notable has `TraitGreed` (0–1, from the citizen seed). When a king is crowned, `Civilization.CorruptionTarget` = greed × 100 (`CitizenManager.CrownLeader`, the one place a ruler is recorded).
+- `ResourceSystem` moves `Corruption` toward the target by `CorruptionDriftPerTick` (0.2) each tick, so it falls as well as rises.
+- Kings and princes get a `Notable.DeathTick` = tick crowned + `RulerLifespanMin`–`RulerLifespanMax` (400–1,200). `CitizenManager.AgeRulers` kills them when it passes. A prince who secedes and becomes king keeps his date.
+- A king's death (old age, Smite or Plague) runs `TriggerSuccession`: a **random** living citizen is crowned, loyalty is pulled halfway to 50, and corruption is multiplied by `SuccessionCorruptionKeep` (0.5).
+- A dead prince is replaced at the next loyalty sweep by the existing check in `CitySystem.CompleteLoyaltySweep`. `PrinceDiedEvent` is published for old-age deaths only.
+- The Civ panel shows the king's character (just / worldly / greedy) and corruption as `now → target`.
+
 ---
 
 ## Known balance notes
 
 - **Upkeep test (2 one-citizen kingdoms, 1,000 ticks):** both started food-positive; world population levelled near 4,500 instead of hitting the 10,000 cap; unemployment sat at 1–7%.
 - **Famine disasters now kill.** One kingdom at carrying capacity fell from 605 to 339 during a single famine (food × 0.3). Soften with `StarvationDeathShare`, `DisasterFoodModifier` or `FamineTolerance`.
-- **Corruption still saturates at 100** for nearly every kingdom, so secessions are frequent: the two starting kingdoms became 13 within 750 ticks. Not yet addressed.
+- **Ruler-driven corruption test (2 one-citizen kingdoms, 1,900 ticks):** corruption ranged from 7 to the 70s following each king's greed; one secession (tick 1,540, under a king with greed 0.98), against 13 kingdoms by tick 750 under the old formula. This is on the stable side of "occasional".
+- **Plague ends most reigns, not old age.** In a 3-kingdom, 880-tick run, 7 kings died of Plague and 1 of old age; most reigns lasted 150–350 ticks. Each Plague therefore also halves corruption and shakes loyalty. Levers: `DisasterChancePerTick`, or the 35% Plague weight in `DisasterSystem`.
 - **Tiny secession kingdoms flicker in and out of famine** as their few farmers change jobs.
 - `KillOneCitizen` scans the whole citizen array per death and always takes the lowest slot; heavy famines call it many times per tick. Fine at current scale; batch it if it shows in the profiler.
-- `FamineTolerance` sits under the "Corruption" header in `GameSettings`; `CorruptionTolerance` is unused.
+- Dead notables stay in `CitizenManager._notables` and `AgeRulers` scans the whole list each tick; with aging the list grows faster (50 entries after 1,900 ticks). Prune it if games run very long.
+- The post-secession corruption halving in `CitySystem` now recovers within a few hundred ticks, since corruption drifts back to the king's level.
 
 ---
 

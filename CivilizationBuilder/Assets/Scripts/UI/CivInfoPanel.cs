@@ -88,16 +88,22 @@ public class CivInfoPanel : MonoBehaviour
 
         var    leader      = citizenManager.GetLeader(_selectedCivId);
         string leaderName  = leader?.Name ?? "—";
+        // The ruler's character, which sets where corruption is heading; nothing shown without a leader
+        string leaderLine  = leader != null ? $"{leaderName} ({GreedWord(leader.TraitGreed)})" : leaderName;
         string warLine     = civ.AtWarWith.Count > 0 ? $"At war  ({civ.AtWarWith.Count})" : "At peace";
-        string corruption  = civ.Corruption >= 60f
-            ? $"{civ.Corruption:F0}%  (!)"
-            : $"{civ.Corruption:F0}%";
+
+        // Current corruption and the level it is drifting toward, e.g. "42% → 90%".
+        // Once they round to the same whole number the arrow adds nothing, so show one figure.
+        int    corruptNow  = Mathf.RoundToInt(civ.Corruption);
+        int    corruptGoal = Mathf.RoundToInt(civ.CorruptionTarget);
+        string corruption  = corruptNow == corruptGoal ? $"{corruptNow}%" : $"{corruptNow}% → {corruptGoal}%";
+        if (civ.Corruption >= 60f) corruption += "  (!)";
 
         _label.color = civ.Color;
         _label.text  =
             $"<b>{civ.Name}</b>\n" +
             $"Era:         {civ.CurrentEra?.EraName ?? "?"}\n" +
-            $"Leader:      {leaderName}\n" +
+            $"Leader:      {leaderLine}\n" +
             $"Pop:         {civ.Population:N0}  (peak {civ.PeakPopulation:N0})\n" +
             // Net food with an explicit sign ("+0.0;-0.0" = positive format;negative format),
             // followed by the grown/eaten breakdown that produces it
@@ -109,6 +115,10 @@ public class CivInfoPanel : MonoBehaviour
             BuildJobLine(civ) +
             BuildCityLines(civ, leaderName);
     }
+
+    // One word for a ruler's greed (0–1), split into rough thirds
+    private static string GreedWord(float greed) =>
+        greed < 0.34f ? "just" : greed < 0.67f ? "worldly" : "greedy";
 
     // Head-count per job across the kingdom, e.g. "Farm 120  Labour 300 … Idle 45"
     private static string BuildJobLine(Civilization civ)

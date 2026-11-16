@@ -31,11 +31,13 @@ public class Civilization
 
     public float Happiness { get; set; } = 50f;
     public float Corruption { get; set; } = 0f;
+    // Level (0–100) Corruption drifts toward each tick (ResourceSystem). Set by CitizenManager
+    // from the current ruler's greed whenever a new ruler is crowned.
+    public float CorruptionTarget { get; set; }
     public float MilitaryStrength { get; set; } = 0f;
 
-    // Written by ResourceSystem each tick — used by CollapseSystem and UI
+    // Written by ResourceSystem each tick — used by CitizenManager, CitySystem and UI
     public int   FamineTicks     { get; set; }
-    public int   CorruptionTicks { get; set; } // consecutive ticks above CorruptionThreshold
     public float GrowthBuffer    { get; set; } // fractional population accumulator
 
     // Multiplicative food yield modifier — 1f normally; lowered by Famine disasters, raised by god powers

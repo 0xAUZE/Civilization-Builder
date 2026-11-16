@@ -4,7 +4,7 @@
 
 - **What it is:** Idle civilization simulator — multiple AI-controlled civilizations rise and fall on a procedurally generated archipelago world
 - **Player role:** Pure god figure. No player-owned civ. God powers (Bless Harvest, Call Drought, Incite War, Spark Rebellion, Broker Peace, Smite) are free and unlimited — no energy or cooldowns
-- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Kingdoms contain cities, each run by a prince; every citizen has a loyalty value toward the king. A non-capital city in sustained unrest whose prince is more ambitious than loyal secedes as a new AI civ with the prince as king — disloyal residents join him, loyal ones walk back. The old corruption-timer civil war is gone; corruption now only lowers loyalty
+- **Civ lifecycle:** Civs collapse only by extinction (zero citizens) or conquest (capital captured). Kingdoms contain cities, each run by a prince; every citizen has a loyalty value toward the king. A non-capital city in sustained unrest whose prince is more ambitious than loyal secedes as a new AI civ with the prince as king — disloyal residents join him, loyal ones walk back. The old corruption-timer civil war is gone; corruption now only lowers loyalty, and it is ruler-driven — it drifts toward a level set by the king's greed and is halved when a king dies. Kings and princes die of old age
 - **Tech stack:** Unity 6.3 LTS, C#, 2D URP, Unity Tilemap
 
 ## Unity Project Location
@@ -55,9 +55,9 @@ Civilization/
 
 Agents/
   Citizen.cs              ← Struct: individual person
-  Notable.cs              ← Leaders and named characters
+  Notable.cs              ← Leaders and named characters (traits incl. greed; DeathTick for old age)
   CitizenJob.cs           ← Enum: None, Farmer, Labourer, Merchant, Scholar, Soldier
-  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv; per-tick movement; per-sweep job + loyalty updates
+  CitizenManager.cs       ← Owns civ.Population; AddCitizen / SeedNewCiv; per-tick movement; per-sweep job + loyalty updates; crowns leaders (sets CorruptionTarget) and ages kings/princes
   CitizenRenderer.cs      ← Draws every citizen as a dot in one shared mesh (LateUpdate, read-only)
 
 Cities/

@@ -53,6 +53,10 @@ public class CitizenManager : MonoBehaviour
     private int _batchCursor;
     private int _batchSize;
 
+    // The tick being processed, cached from TickEvent so methods called from outside OnTick
+    // (crowning, founding a city) can stamp a death date relative to "now".
+    private int _currentTick;
+
     // ── Name generation tables ────────────────────────────────────────────────
     private static readonly string[] Prefixes =
         { "Al", "Bran", "Cas", "Dor", "El", "Fen", "Gor", "Har", "Ith", "Jor",
@@ -95,6 +99,8 @@ public class CitizenManager : MonoBehaviour
 
     private void OnTick(TickEvent e)
     {
+        _currentTick = e.TickCount;
+
         // Movement runs for EVERY citizen each tick (not time-sliced like the state logic
         // below) so the renderer always has a fresh Prev → Pos pair to interpolate.
         for (int i = 0; i < _slotHighWater; i++)
@@ -124,6 +130,36 @@ public class CitizenManager : MonoBehaviour
         else
         {
             _batchCursor = end;
+        }
+
+        // Last, so a prince who dies here is replaced by the next sweep rather than mid-sweep
+        AgeRulers();
+    }
+
+    // Kings and princes whose time has come die of old age. A dead king is succeeded at
+    // once (KillNotable → TriggerSuccession); a dead prince's city appoints a new one on
+    // the next loyalty sweep (CitySystem.CompleteLoyaltySweep).
+    private void AgeRulers()
+    {
+        // Index loop with the count captured first: killing a king runs TriggerSuccession,
+        // which appends the successor to _notables. A foreach would throw "Collection was
+        // modified", and a successor crowned this tick shouldn't be checked until the next.
+        int count = _notables.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var n = _notables[i];
+            if (!n.IsAlive || n.DeathTick < 0 || _currentTick < n.DeathTick) continue;
+            if (n.Role != NotableRole.Leader && n.Role != NotableRole.Prince) continue;
+
+            // OnCivCollapsed already killed a fallen civ's notables; this is a safety net
+            var civ = civManager.GetCiv(n.CivId);
+            if (civ == null || civ.IsCollapsed) continue;
+
+            // Kings already announce their death via LeaderDiedEvent (from TriggerSuccession)
+            if (n.Role == NotableRole.Prince)
+                EventBus.Publish(new PrinceDiedEvent(n.CivId, n.Name));
+
+            KillNotable(n);
         }
     }
 
@@ -496,8 +532,7 @@ public class CitizenManager : MonoBehaviour
     public void PromoteLeader(Civilization civ)
     {
         var leader = CreateLeaderForCiv(civ.Id);
-        _leaderIndex[civ.Id] = _notables.Count;
-        _notables.Add(leader);
+        CrownLeader(civ, leader);
 
         EventBus.Publish(new CitizenPromotedEvent(civ.Id, leader.Name, "Leader"));
     }
@@ -508,16 +543,45 @@ public class CitizenManager : MonoBehaviour
     {
         notable.CivId = civ.Id;
         notable.Role  = NotableRole.Leader;
+        CrownLeader(civ, notable); // a prince keeps the death date they were given as prince
 
-        int index = _notables.IndexOf(notable);
+        EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, "Leader"));
+    }
+
+    // The one place a leader is recorded as a civ's current ruler — shared by PromoteLeader,
+    // InstallLeader and TriggerSuccession so the three crowning paths can't drift apart.
+    private void CrownLeader(Civilization civ, Notable leader)
+    {
+        int index = _notables.IndexOf(leader);
         if (index < 0)
         {
             index = _notables.Count;
-            _notables.Add(notable);
+            _notables.Add(leader);
         }
         _leaderIndex[civ.Id] = index;
 
-        EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, "Leader"));
+        // The ruler's greed decides where corruption heads; ResourceSystem drifts it there
+        civ.CorruptionTarget = leader.TraitGreed * 100f;
+
+        // Notable has no seed of its own; its index in _notables is unique per person,
+        // and AssignLifespan mixes in the current tick on top.
+        AssignLifespan(leader, (uint)index * 2654435761u);
+    }
+
+    // Gives a king or prince a death date, rolled between RulerLifespanMin and Max ticks
+    // from now. A date that is already set is never overwritten — a prince who secedes
+    // and becomes king keeps their age.
+    private void AssignLifespan(Notable notable, uint seed)
+    {
+        if (notable.DeathTick >= 0) return;
+
+        // Own salt (0xA5A5u) and a tick-mixing prime so the roll doesn't correlate with
+        // the trait rolls derived from the same seed
+        uint  h = Hash(seed ^ 0xA5A5u ^ ((uint)_currentTick * 0xC2B2AE35u));
+        float t = (h & 0xFFFF) / 65535f; // normalize to [0,1]
+
+        int lifespan = Mathf.RoundToInt(Mathf.Lerp(settings.RulerLifespanMin, settings.RulerLifespanMax, t));
+        notable.DeathTick = _currentTick + lifespan;
     }
 
     // Promotes the living citizen of civ nearest to tile into a named Notable and moves
@@ -543,6 +607,8 @@ public class CitizenManager : MonoBehaviour
 
         var notable = CreateNotableFromCitizen(best, civ.Id, role);
         _notables.Add(notable);
+        // Princes age out of office like kings; seeded from the citizen they were
+        if (role == NotableRole.Prince) AssignLifespan(notable, _citizens[best].Seed);
         EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, role.ToString()));
         return notable;
     }
@@ -697,7 +763,8 @@ public class CitizenManager : MonoBehaviour
 
     public IReadOnlyList<Notable> Notables => _notables;
 
-    // Called by god powers or disasters to kill a notable and trigger succession if needed.
+    // Called by god powers, disasters, lost cities and old age (AgeRulers) to kill a notable
+    // and trigger succession if needed.
     public void KillNotable(Notable notable)
     {
         if (!notable.IsAlive) return;
@@ -708,15 +775,38 @@ public class CitizenManager : MonoBehaviour
 
     private void TriggerSuccession(int civId, string deadLeaderName)
     {
-        // Promote the first available living citizen of this civ to leader.
-        for (int i = 0; i < settings.MaxCitizens; i++)
+        var civ = civManager.GetCiv(civId);
+
+        // Pick the successor at random from the civ's living citizens. Taking the first
+        // living slot would crown the same citizen every time (a Notable is a copy — the
+        // citizen behind it lives on), so every king would share one name and one greed.
+        // "Reservoir sampling": the n-th candidate replaces the pick with chance 1/n, which
+        // gives every citizen an equal chance in a single pass without building a list.
+        int pick  = -1;
+        int seen  = 0;
+        for (int i = 0; i < _slotHighWater; i++)
         {
             ref Citizen c = ref _citizens[i];
             if (!c.Alive || c.CivId != civId) continue;
+            seen++;
+            if (Random.Range(0, seen) == 0) pick = i; // Range(0, n) is 0…n-1, so this is a 1/n chance
+        }
 
-            var successor = CreateNotableFromCitizen(i, civId, NotableRole.Leader);
-            _leaderIndex[civId] = _notables.Count;
-            _notables.Add(successor);
+        if (pick >= 0)
+        {
+            var successor = CreateNotableFromCitizen(pick, civId, NotableRole.Leader);
+            if (civ != null)
+            {
+                CrownLeader(civ, successor);
+                // A new ruler clears out part of the old court
+                civ.Corruption *= settings.SuccessionCorruptionKeep;
+            }
+            else
+            {
+                // No Civilization to update (shouldn't happen) — just record the leader
+                _leaderIndex[civId] = _notables.Count;
+                _notables.Add(successor);
+            }
             SoftenLoyalty(civId); // loyalty was to the old king; the new one starts nearer neutral
 
             EventBus.Publish(new LeaderDiedEvent(civId, deadLeaderName, successor.Name));
@@ -750,8 +840,10 @@ public class CitizenManager : MonoBehaviour
         // notable can be reconstructed from the citizen's seed alone.
         float ambition = (Hash(c.Seed ^ 6u) & 0xFFFF) / 65535f;
         float fealty   = (Hash(c.Seed ^ 7u) & 0xFFFF) / 65535f;
+        // Greed only matters once they are king (it sets the corruption target), same idea
+        float greed    = (Hash(c.Seed ^ 8u) & 0xFFFF) / 65535f;
         return new Notable(GenerateName(c.Seed), civId, role, c.TraitAggression, courage, c.TraitFaith,
-                           ambition, fealty);
+                           ambition, fealty, greed);
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────

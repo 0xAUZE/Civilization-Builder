@@ -161,6 +161,16 @@ public readonly struct LeaderDiedEvent
     }
 }
 
+// Published by CitizenManager when a Prince dies of old age (only then — a prince killed
+// with their city or by a god power does not publish it). CitySystem appoints the
+// replacement on its next loyalty sweep.
+public readonly struct PrinceDiedEvent
+{
+    public readonly int    CivId;
+    public readonly string PrinceName;
+    public PrinceDiedEvent(int civId, string princeName) { CivId = civId; PrinceName = princeName; }
+}
+
 // ── Citizen emergent events ──────────────────────────────────────────────────
 
 // Published when a high-aggression citizen escalates into a notable feud.

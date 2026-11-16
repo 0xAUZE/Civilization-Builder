@@ -19,6 +19,7 @@ public class GameSettings : ScriptableObject
     public float FoodPerCitizen = 0.1f;
     [Tooltip("Once FamineTolerance is exceeded, this share of the citizens the land cannot feed dies each tick (minimum one)")]
     [Range(0f, 1f)] public float StarvationDeathShare = 0.1f;
+    public int FamineTolerance = 10; // consecutive ticks of negative net food before starvation deaths begin
 
     [Header("Civilization")]
     public int StartingCivCount = 3;
@@ -30,11 +31,15 @@ public class GameSettings : ScriptableObject
     [Tooltip("How far (in 4-directional steps over land on the same island) a kingdom stranded on a foodless mountain searches for lower ground to move to")]
     public int RelocationSearchRadius = 25;
 
-    [Header("Corruption")]
-    public int   FamineTolerance      = 10;   // consecutive ticks of negative net food before starvation deaths begin
-    public int   CorruptionTolerance  = 15;   // UNUSED since city secession replaced the corruption civil war
-    public float CorruptionThreshold  = 75f;  // only feeds Civilization.CorruptionTicks now
-    public float CorruptionGrowthRate = 0.1f; // corruption gained per (territory − goldIncome) per tick
+    [Header("Rulers")]
+    [Tooltip("Fewest ticks a king or prince lives after taking office (each person's lifespan is rolled between Min and Max)")]
+    public int   RulerLifespanMin = 400;
+    [Tooltip("Most ticks a king or prince lives after taking office (each person's lifespan is rolled between Min and Max)")]
+    public int   RulerLifespanMax = 1200;
+    [Tooltip("Points per tick a kingdom's corruption moves toward the level set by its ruler's greed")]
+    public float CorruptionDriftPerTick = 0.2f;
+    [Tooltip("Share of corruption that survives when a king dies and a successor is crowned")]
+    [Range(0f, 1f)] public float SuccessionCorruptionKeep = 0.5f;
 
     [Header("Cities / Loyalty / Secession")]
     [Tooltip("A newly claimed tile at least this many tiles from every city of the kingdom becomes a new city")]

@@ -344,7 +344,7 @@ public class CitySystem : MonoBehaviour
             target -= Mathf.Min(DistancePenaltyMax, distance * DistancePenaltyRate);
 
             // A loyal prince steadies his city; an ambitious one stirs it up
-            if (city.Governor != null)
+            if (city.Governor != null && city.Governor.IsAlive)
                 target += (city.Governor.TraitFealty - city.Governor.TraitAmbition) * PrinceInfluence;
         }
 
@@ -604,8 +604,7 @@ public class CitySystem : MonoBehaviour
         if (prince != null) citizenManager.InstallLeader(rebel, prince);
         else                citizenManager.PromoteLeader(rebel);
 
-        parent.Corruption     *= PostSecessionCorruption;
-        parent.CorruptionTicks = 0;
+        parent.Corruption *= PostSecessionCorruption;
 
         city.LoyaltyTarget = ComputeLoyaltyTarget(city, rebel);
         city.Loyalty       = city.LoyaltyTarget;

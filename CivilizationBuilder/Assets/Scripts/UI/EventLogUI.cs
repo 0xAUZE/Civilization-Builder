@@ -26,6 +26,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<EraAdvancedEvent>(OnEraAdvanced);
         EventBus.Subscribe<DisasterEvent>(OnDisaster);
         EventBus.Subscribe<LeaderDiedEvent>(OnLeaderDied);
+        EventBus.Subscribe<PrinceDiedEvent>(OnPrinceDied);
         EventBus.Subscribe<CitizenPromotedEvent>(OnCitizenPromoted);
         EventBus.Subscribe<GodPowerUsedEvent>(OnGodPowerUsed);
         EventBus.Subscribe<CityFoundedEvent>(OnCityFounded);
@@ -43,6 +44,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<EraAdvancedEvent>(OnEraAdvanced);
         EventBus.Unsubscribe<DisasterEvent>(OnDisaster);
         EventBus.Unsubscribe<LeaderDiedEvent>(OnLeaderDied);
+        EventBus.Unsubscribe<PrinceDiedEvent>(OnPrinceDied);
         EventBus.Unsubscribe<CitizenPromotedEvent>(OnCitizenPromoted);
         EventBus.Unsubscribe<GodPowerUsedEvent>(OnGodPowerUsed);
         EventBus.Unsubscribe<CityFoundedEvent>(OnCityFounded);
@@ -120,6 +122,9 @@ public class EventLogUI : MonoBehaviour
         else
             Log($"{e.LeaderName} dies — {e.SuccessorName} leads {CivName(e.CivId)}");
     }
+
+    private void OnPrinceDied(PrinceDiedEvent e) =>
+        Log($"Prince {e.PrinceName} of {CivName(e.CivId)} has died of old age");
 
     // Only log Priest promotions — Leader promotions are redundant with LeaderDiedEvent.
     private void OnCitizenPromoted(CitizenPromotedEvent e)

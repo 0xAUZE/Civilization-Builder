@@ -102,16 +102,10 @@ public class ResourceSystem : MonoBehaviour
             civ.FamineTicks = 0;
         }
 
-        // Corruption grows when territory outpaces gold income (administrative overreach).
-        // Negative pressure decays corruption so a recovering economy can stabilise.
-        float corruptionPressure = civ.Territory.Count - gold;
-        civ.Corruption = Mathf.Clamp(
-            civ.Corruption + settings.CorruptionGrowthRate * corruptionPressure, 0f, 100f);
-
-        // Track consecutive ticks above threshold; CollapseSystem reads this for fragmentation.
-        if (civ.Corruption >= settings.CorruptionThreshold)
-            civ.CorruptionTicks++;
-        else
-            civ.CorruptionTicks = 0;
+        // Corruption comes from the ruler's character, not territory or gold: CitizenManager
+        // sets CorruptionTarget from the king's greed when they are crowned. MoveTowards steps
+        // toward the target by at most the given amount and never overshoots, so corruption
+        // creeps up under a greedy king and eases back down under a just one.
+        civ.Corruption = Mathf.MoveTowards(civ.Corruption, civ.CorruptionTarget, settings.CorruptionDriftPerTick);
     }
 }
