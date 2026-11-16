@@ -10,6 +10,7 @@ public class CitizenManager : MonoBehaviour
     [SerializeField] private CivilizationManager civManager;
     [SerializeField] private WorldMap            worldMap; // tile ownership lookups for movement
     [SerializeField] private CitySystem          citySystem; // loyalty targets + per-city aggregates
+    [SerializeField] private PathSystem          pathSystem; // route maps for trips; optional (see Initialize)
 
     private const byte  StartingLoyalty      = 60;  // newborns and placed citizens: mildly loyal
     private const byte  DefectorLoyalty      = 75;  // rebels start out keen on the king they chose
@@ -57,6 +58,11 @@ public class CitizenManager : MonoBehaviour
     // (crowning, founding a city) can stamp a death date relative to "now".
     private int _currentTick;
 
+    // Whether a PathSystem is available, checked once in Initialize. Comparing a Unity
+    // component to null runs Unity's overloaded == (it asks the engine whether the object
+    // still exists), which isn't something to repeat 10,000 times a tick.
+    private bool _hasPathSystem;
+
     // ── Name generation tables ────────────────────────────────────────────────
     private static readonly string[] Prefixes =
         { "Al", "Bran", "Cas", "Dor", "El", "Fen", "Gor", "Har", "Ith", "Jor",
@@ -69,6 +75,15 @@ public class CitizenManager : MonoBehaviour
 
     public void Initialize()
     {
+        // The scene is wired by hand and can lag the code: if the slot is empty, borrow the
+        // PathSystem GameManager holds. If there is none at all, citizens fall back to the
+        // older greedy steps over their own kingdom's tiles.
+        if (pathSystem == null && GameManager.Instance != null)
+            pathSystem = GameManager.Instance.PathSystem;
+        _hasPathSystem = pathSystem != null;
+        if (!_hasPathSystem)
+            Debug.LogWarning("CitizenManager: no PathSystem assigned; citizens will use greedy steps and cannot cross foreign land.");
+
         _citizens  = new Citizen[settings.MaxCitizens];
         _freeSlots = new Stack<int>(settings.MaxCitizens);
 
@@ -169,7 +184,9 @@ public class CitizenManager : MonoBehaviour
     {
         if (citySystem == null) return;
 
-        // Citizens standing outside any district (e.g. stranded) are left as they are
+        // Citizens standing outside their kingdom's districts (crossing foreign or unclaimed
+        // land on a trip, or stranded) are skipped this sweep: their job and loyalty are left
+        // as they are, and they are missing from their city's head-count until next time.
         var city = citySystem.GetCityAt(new Vector2Int(c.TileX, c.TileY), c.CivId);
         if (city == null) return;
 
@@ -272,7 +289,8 @@ public class CitizenManager : MonoBehaviour
         else if (rareRoll < migThreshold)
         {
             // Head for the civ's capital. No teleport: while the state is Migrating,
-            // MoveCitizen walks them one tile per tick toward it (until the next state roll).
+            // MoveCitizen walks them there along PathSystem's route, a tile at a time (rough
+            // ground takes several ticks per tile), until the next state roll.
             var from = new Vector2Int(c.TileX, c.TileY);
             var to   = civManager.GetCiv(c.CivId)?.Capital ?? from;
             EventBus.Publish(new CitizenMigratedEvent(c.CivId, from, to));
@@ -282,68 +300,127 @@ public class CitizenManager : MonoBehaviour
 
     // ── Movement ──────────────────────────────────────────────────────────────
 
-    // One movement step. Citizens only ever step onto an adjacent tile their own civ owns,
-    // so they never cross water or wander into foreign land.
+    // One tick of movement. Citizens walk a tile at a time. A step takes one tick or more
+    // depending on the ground (TerrainData.MoveCost), and a citizen mid-step makes no
+    // decisions. Between steps:
+    //   • Purposeful trips (commuting to work, migrating to the capital, heading home from
+    //     foreign land) follow PathSystem's route maps. These may cross any passable land,
+    //     whoever owns it, but never water or mountains.
+    //   • Wandering and pottering about at work stay on the kingdom's own tiles, so only
+    //     trips ever lead a citizen across a border.
+    //   • A citizen off their kingdom's land with no route back (another island, a mountain,
+    //     a capital on a mountain) is placed on the nearest tile their kingdom owns.
+    // With no PathSystem every route comes back Unreachable, which drops everyone onto the
+    // older greedy step over owned tiles.
     private void MoveCitizen(ref Citizen c, uint tick)
     {
         // Last tick's position becomes the interpolation start, even if we stand still
         c.PrevX = c.PosX;
         c.PrevY = c.PosY;
 
-        var here = new Vector2Int(c.TileX, c.TileY);
-
-        // Stranded: the tile under them was lost (flood, conquest, civil war) or they were
-        // placed just outside the border. Walk back to the nearest tile their civ owns.
-        if (!IsOwnedBy(here, c.CivId))
+        // Mid-step: keep walking. Decisions wait until they reach the tile, so a slow step is
+        // never abandoned halfway with the dot left between tiles.
+        if (c.StepTicks > 0)
         {
-            var civ = civManager.GetCiv(c.CivId);
-            if (civ == null || civ.Territory.Count == 0) return;
-            PlaceOnTile(ref c, FindNearestOwnedTile(civ, here), tick);
+            AdvanceStep(ref c);
             return;
         }
+
+        var  here      = new Vector2Int(c.TileX, c.TileY);
+        bool onOwnLand = IsOwnedBy(here, c.CivId);
+        var  civ       = civManager.GetCiv(c.CivId); // O(1) list lookup; null for a bad id
 
         // Independent roll per citizen per tick (different prime than UpdateCitizenState
         // so movement doesn't correlate with the state roll).
         uint r = Hash(c.Seed ^ (tick * 0x9E3779B1u));
 
-        if (c.State == (byte)AgentState.Migrating)
+        // A workplace only counts while the kingdom still owns it. A lost one is ignored here,
+        // and the next job review (UpdateJob) takes the job away.
+        var  work     = new Vector2Int(c.WorkX, c.WorkY);
+        bool hasWork  = c.Job != CitizenJob.None && c.WorkX >= 0 && IsOwnedBy(work, c.CivId);
+        // sqrMagnitude ≤ 2 means "the work tile or one of its 8 neighbors"
+        bool nearWork = hasWork && (work - here).sqrMagnitude <= 2;
+
+        // ── Choose a trip destination, if this citizen has somewhere to be ──
+        bool hasDest = false;
+        var  dest    = here;
+        if (c.State == (byte)AgentState.Migrating && civ != null && IsOwnedBy(civ.Capital, c.CivId))
         {
-            var capital = civManager.GetCiv(c.CivId)?.Capital ?? here;
-            if (here != capital && TryStepToward(here, capital, c.CivId, out var step))
-                PlaceOnTile(ref c, step, r);
-            return;
+            // Migrants head for the capital. A capital the kingdom no longer owns is skipped:
+            // the trip would end on foreign soil and bounce off the rescue below.
+            hasDest = true;
+            dest    = civ.Capital;
+        }
+        else if (hasWork && (!nearWork || !onOwnLand))
+        {
+            // Commute. Also chosen when standing on foreign land right beside the workplace:
+            // the work tile is a step away on our own land, while "home" (the capital) could
+            // be the far side of the kingdom.
+            hasDest = true;
+            dest    = work;
+        }
+        else if (!onOwnLand)
+        {
+            // Off the kingdom's land with nowhere to be: head home. In practice the trip ends at
+            // the first owned tile they reach, because onOwnLand is then true and nothing
+            // below sends them out again.
+            if (civ == null || civ.Territory.Count == 0) return;
+            hasDest = true;
+            dest    = civ.Capital;
         }
 
-        // Employed with a workplace: commute to it, then potter about within a tile of it
-        if (c.Job != CitizenJob.None && c.WorkX >= 0)
+        if (hasDest)
         {
-            var work = new Vector2Int(c.WorkX, c.WorkY);
-
-            // sqrMagnitude ≤ 2 means "the work tile or one of its 8 neighbors"
-            if ((work - here).sqrMagnitude > 2)
+            var result = RouteStep(here, dest, out var next);
+            if (result == PathStep.Step)
             {
-                if (TryStepToward(here, work, c.CivId, out var commute))
-                {
-                    PlaceOnTile(ref c, commute, r);
-                    return;
-                }
-                // Blocked (water or a border in the way) → fall through and wander, which
-                // usually shakes them loose to a tile with a clear line next tick
-            }
-            else
-            {
-                if ((r & 0xFFFF) / 65535f >= AtWorkShuffleChance) return;
-
-                int first = (int)((r >> 16) & 7u);
-                for (int i = 0; i < 8; i++)
-                {
-                    var next = here + NeighborOffsets[(first + i) & 7];
-                    if ((work - next).sqrMagnitude > 2 || !IsOwnedBy(next, c.CivId)) continue;
-                    PlaceOnTile(ref c, next, r);
-                    return;
-                }
+                BeginStep(ref c, next, r);
                 return;
             }
+            // The route map is queued for a later tick: wait, rather than wander off and
+            // re-request it from somewhere else
+            if (result == PathStep.Pending) return;
+            // Arrived on own land: done. Arrived on foreign land can only mean the "home"
+            // capital is no longer ours, so treat it like having no route.
+            if (result == PathStep.Arrived && onOwnLand) return;
+
+            // ── No route (or no PathSystem) ──
+            if (!onOwnLand)
+            {
+                // The rescue for another landmass, a mountain, or a capital on a mountain:
+                // instant placement on the nearest tile the kingdom owns
+                if (civ == null || civ.Territory.Count == 0) return;
+                PlaceOnTile(ref c, FindNearestOwnedTile(civ, here), tick);
+                return;
+            }
+            if (TryStepToward(here, dest, c.CivId, out var greedy))
+            {
+                BeginStep(ref c, greedy, r);
+                return;
+            }
+            if (c.State == (byte)AgentState.Migrating) return;
+            // Blocked commute → fall through and wander, which usually shakes them loose to a
+            // tile with a clear line next time
+        }
+
+        // Everything below keeps to the kingdom's own tiles. Every off-land case has already
+        // stepped, waited or been placed home above; this is only a safety net.
+        if (!onOwnLand) return;
+
+        // At work: potter about within a tile of the workplace
+        if (nearWork)
+        {
+            if ((r & 0xFFFF) / 65535f >= AtWorkShuffleChance) return;
+
+            int first = (int)((r >> 16) & 7u);
+            for (int i = 0; i < 8; i++)
+            {
+                var spot = here + NeighborOffsets[(first + i) & 7];
+                if ((work - spot).sqrMagnitude > 2 || !IsOwnedBy(spot, c.CivId)) continue;
+                BeginStep(ref c, spot, r);
+                return;
+            }
+            return;
         }
 
         // Working citizens stay put more; everyone else wanders at the base chance
@@ -355,14 +432,65 @@ public class CitizenManager : MonoBehaviour
         int start = (int)((r >> 16) & 7u);
         for (int i = 0; i < 8; i++)
         {
-            var next = here + NeighborOffsets[(start + i) & 7];
-            if (!IsOwnedBy(next, c.CivId)) continue;
-            PlaceOnTile(ref c, next, r);
+            var spot = here + NeighborOffsets[(start + i) & 7];
+            if (!IsOwnedBy(spot, c.CivId)) continue;
+            BeginStep(ref c, spot, r);
             return;
         }
     }
 
-    // Greedy step: the owned neighbor that gets closest to target, if any is closer than here
+    // Asks PathSystem for the next step toward dest. Without one, every trip is "no route",
+    // which sends callers to the greedy fallback.
+    private PathStep RouteStep(Vector2Int from, Vector2Int dest, out Vector2Int next)
+    {
+        if (!_hasPathSystem)
+        {
+            next = from;
+            return PathStep.Unreachable;
+        }
+        return pathSystem.GetStep(from, dest, out next);
+    }
+
+    // Starts a step onto an adjacent tile. Tile changes now (logic always uses Tile); Pos
+    // slides to a spot inside the new tile over the step's ticks.
+    private void BeginStep(ref Citizen c, Vector2Int tile, uint salt)
+    {
+        // Diagonals cost 1.4×, the same factor PathSystem costs routes with, so the walk
+        // takes as long as the route assumed
+        bool  diagonal = tile.x != c.TileX && tile.y != c.TileY;
+        float cost     = (_hasPathSystem ? pathSystem.GetMoveCost(tile) : 1f) * (diagonal ? 1.4f : 1f);
+
+        // Whole ticks, plus one more with a chance equal to the leftover fraction. A cost of
+        // 1.4 takes 1 tick 60% of the time and 2 ticks 40%, so on average it's exactly 1.4.
+        int   ticks = (int)cost; // (int) truncates toward zero, i.e. the whole part
+        float roll  = (Hash(c.Seed ^ (salt * 0x27D4EB2Fu)) & 0xFFFF) / 65535f; // own prime
+        if (roll < cost - ticks) ticks++;
+        ticks = Mathf.Clamp(ticks, 1, 255); // StepTicks is a byte
+
+        c.TileX = (short)tile.x;
+        c.TileY = (short)tile.y;
+        // `out c.GoalX` writes straight into the citizen's field; no temporary needed
+        SpotInTile(c.Seed, tile, salt, out c.GoalX, out c.GoalY);
+        c.StepTicks = (byte)ticks;
+
+        // Take the first slice now so the move shows this tick. A 1-tick step lands on Goal
+        // immediately, exactly where the old instant step would have put them.
+        AdvanceStep(ref c);
+    }
+
+    // One tick's worth of a step. Dividing what's left by the ticks left gives equal slices:
+    // with 3 ticks to go we cover 1/3 of the way, then half of the rest, then all of it. The
+    // last slice always lands on Goal, so rounding error can't build up into a drift.
+    private static void AdvanceStep(ref Citizen c)
+    {
+        c.PosX += (c.GoalX - c.PosX) / c.StepTicks;
+        c.PosY += (c.GoalY - c.PosY) / c.StepTicks;
+        c.StepTicks--;
+    }
+
+    // Fallback when PathSystem has no route (or there is no PathSystem): the owned neighbor
+    // that gets closest to target in a straight line, if any is closer than here. It can't see
+    // around obstacles and never leaves the kingdom's land, but it also needs no route map.
     private bool TryStepToward(Vector2Int here, Vector2Int target, int civId, out Vector2Int step)
     {
         step = here;
@@ -378,15 +506,27 @@ public class CitizenManager : MonoBehaviour
         return step != here;
     }
 
-    // Puts the citizen on a tile at a pseudo-random spot inside it. The 0.15–0.85 range
-    // keeps dots off the tile edges so they read as "on" the tile.
+    // A pseudo-random spot inside a tile. The 0.15–0.85 range keeps dots off the tile edges
+    // so they read as "on" the tile. Shared by stepping and placement so both pick spots the
+    // same way.
+    private static void SpotInTile(uint seed, Vector2Int tile, uint salt, out float x, out float y)
+    {
+        uint h = Hash(seed ^ (salt * 2246822519u));
+        x = tile.x + 0.15f + 0.7f * ((h & 0xFFFF) / 65535f);
+        y = tile.y + 0.15f + 0.7f * ((h >> 16)    / 65535f);
+    }
+
+    // Instant placement for spawning, promotions and the rescue teleport. Puts the citizen at
+    // a spot inside the tile and cancels any step in progress; otherwise they would keep
+    // sliding toward the old goal.
     private static void PlaceOnTile(ref Citizen c, Vector2Int tile, uint salt)
     {
-        uint h = Hash(c.Seed ^ (salt * 2246822519u));
         c.TileX = (short)tile.x;
         c.TileY = (short)tile.y;
-        c.PosX  = tile.x + 0.15f + 0.7f * ((h & 0xFFFF) / 65535f);
-        c.PosY  = tile.y + 0.15f + 0.7f * ((h >> 16)    / 65535f);
+        SpotInTile(c.Seed, tile, salt, out c.PosX, out c.PosY);
+        c.GoalX     = c.PosX;
+        c.GoalY     = c.PosY;
+        c.StepTicks = 0;
     }
 
     // GetTile returns null off-map; `?.` then yields null, which never equals civId
@@ -516,8 +656,9 @@ public class CitizenManager : MonoBehaviour
     public void SeedNewCiv(Civilization civ) => SeedCiv(civ);
 
     // Called by CivPlacementController each time the player clicks to add one citizen.
-    // The citizen appears on the clicked tile; if that tile is just outside the kingdom's
-    // border, the stranded check in MoveCitizen walks them in on the next tick.
+    // The citizen appears on the clicked tile. If that tile is outside the kingdom's border,
+    // MoveCitizen walks them home over land, or places them on the nearest owned tile if no
+    // land route exists (water, a mountain in the way).
     public void AddCitizen(Civilization civ, Vector2Int tile) => SpawnCitizens(civ, 1, tile);
 
     private void SeedCiv(Civilization civ)
@@ -626,7 +767,8 @@ public class CitizenManager : MonoBehaviour
     // A city has seceded: `to` now owns its district. Residents (citizens of `from`
     // standing on that land) choose sides — those with loyalty below the threshold join
     // the new civ where they stand; the rest stay with `from` and, now on foreign soil,
-    // are walked home by MoveCitizen's stranded check. Returns how many defected.
+    // walk back to the old kingdom's land (MoveCitizen; placed there directly if no land
+    // route exists). Returns how many defected.
     public int DefectCitizens(Civilization from, Civilization to, int loyaltyThreshold)
     {
         _civPopulations.TryGetValue(from.Id, out int fromPop);
@@ -659,7 +801,8 @@ public class CitizenManager : MonoBehaviour
         }
 
         // Pass 3: the district was empty — take anyone, so the new kingdom isn't born with
-        // zero citizens. They keep their position and walk over as stranded citizens.
+        // zero citizens. They keep their position and, standing on foreign soil, walk over to
+        // the new kingdom's land (or are placed there if no land route exists).
         for (int i = 0; i < _slotHighWater && moved < minimum; i++)
         {
             ref Citizen c = ref _citizens[i];

@@ -16,6 +16,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private DisasterSystem  disasterSystem;
     [SerializeField] private GodPowerSystem  godPowerSystem;
     [SerializeField] private CitizenManager  citizenManager;
+    [SerializeField] private PathSystem      pathSystem;
 
     private void Awake()
     {
@@ -34,6 +35,17 @@ public class GameManager : MonoBehaviour
         // Order matters: world must exist before civs can claim territory,
         // and civs must exist before ticks fire so AI has something to run.
         worldGenerator.Generate();
+
+        // Straight after the world exists (route maps read its terrain) and before every system
+        // that subscribes to TickEvent in Initialize. EventBus runs handlers in subscription
+        // order, so PathSystem resets its per-tick build budget before any of them asks for a
+        // path that tick. (CitySystem subscribes in Awake, so its tick handler still runs first.)
+        // `!= null` here uses Unity's overloaded check, which also catches a destroyed component.
+        if (pathSystem != null)
+            pathSystem.Initialize();
+        else
+            Debug.LogError("GameManager: the PathSystem slot is unassigned. Add a PathSystem component to WorldSystem and assign it here; citizens cannot find routes without it.");
+
         civManager.Initialize();
         citizenManager.Initialize(); // must run after civManager so civs exist to seed
         resourceSystem.Initialize();
@@ -52,4 +64,5 @@ public class GameManager : MonoBehaviour
     }
 
     public TickSystem TickSystem => tickSystem;
+    public PathSystem PathSystem => pathSystem;
 }

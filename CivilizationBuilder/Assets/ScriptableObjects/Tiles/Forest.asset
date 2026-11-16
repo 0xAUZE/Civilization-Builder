@@ -21,3 +21,4 @@ MonoBehaviour:
   ScienceYield: 0.1
   IsLand: 1
   IsPassable: 1
+  MoveCost: 2

@@ -23,6 +23,7 @@ Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no a
 | Global constants | `Core/GameSettings.cs` | Tune on the asset, not in code |
 | Event pub/sub | `Events/EventBus.cs`, `Events/GameEvents.cs` | Event list below |
 | World | `World/` — `WorldMap`, `WorldGenerator`, `WorldRenderer`, `TileInfo`, `TerrainData` | Terrain + territory overlay |
+| Pathfinding | `Pathfinding/PathSystem.cs` | Route maps per destination; terrain move costs; landmass labels |
 | Camera pan/zoom/hover | `World/WorldMapController.cs` | Update-driven, not tick |
 | Civ data + lifecycle | `Civilization/Civilization.cs`, `CivilizationManager.cs` | Player-spawned only; also `SpawnSecessionCiv`, `RelocateCiv` |
 | AI | `Civilization/AI/` — `CivAI`, `ExpansionStrategy`, `DiplomacyStrategy`, `RelocationStrategy` | Order: relocate → war → expand → declare war |
@@ -50,7 +51,7 @@ Grid
  ├─ Tilemap          — terrain (Order 0)
  ├─ TerritoryTilemap — civ color overlay (Order 1)
  └─ HoverOverlay     — hover highlight (Order 2)
-WorldSystem         — WorldMap, WorldGenerator, WorldRenderer, CivilizationManager,
+WorldSystem         — WorldMap, WorldGenerator, WorldRenderer, PathSystem, CivilizationManager,
                       CitizenManager, CitySystem, ResourceSystem, EraSystem,
                       CollapseSystem, DisasterSystem, GodPowerSystem,
                       MapInputHandler, CivPlacementController
@@ -116,6 +117,14 @@ Canvas
 - A king's death (old age, Smite or Plague) runs `TriggerSuccession`: a **random** living citizen is crowned, loyalty is pulled halfway to 50, and corruption is multiplied by `SuccessionCorruptionKeep` (0.5).
 - A dead prince is replaced at the next loyalty sweep by the existing check in `CitySystem.CompleteLoyaltySweep`. `PrinceDiedEvent` is published for old-age deaths only.
 - The Civ panel shows the king's character (just / worldly / greedy) and corruption as `now → target`.
+
+**Pathfinding, Stage 1 of 3 (added 2026-11-16):** citizens route around obstacles across any passable land.
+- **`Pathfinding/PathSystem.cs`** (on WorldSystem; `GameManager` initializes it right after world generation). One "route map" (flow field) per destination tile, built on demand with Dijkstra, at most `PathFieldsPerTick` (8) per tick, cached up to `PathFieldCacheSize` (1024, about 5 KB each), least recently used dropped first. Terrain never changes, so a map stays valid forever; call `Initialize()` again if that ever stops being true.
+- **Rules:** 8-way, no cutting corners past water or mountains. Walkable = land and passable, whoever owns it. `GetStep(from, dest, out next)` returns Step / Arrived / Unreachable / Pending. Landmass labels (`GetLandmass`, `SameLandmass`) give instant "unreachable" answers; they are not the same as `TileInfo.IslandId`.
+- **Terrain cost:** `TerrainData.MoveCost` (plains 1, coast 1, desert 1.5, forest 2). It weights routes and sets how many ticks a step takes (diagonals × 1.4).
+- **Citizens** (`CitizenManager.MoveCitizen`): `Citizen` gained `GoalX/GoalY/StepTicks`. `TileX/TileY` switch when a step begins and `Pos` slides there over `StepTicks` ticks; a citizen mid-step makes no decisions. Trips (commute, migrate to capital, walk home from foreign land) use route maps; wandering and at-work shuffling stay on own tiles. With no route (other landmass, mountain) a citizen off own land is still placed on the nearest owned tile; on own land they fall back to the old greedy step.
+- **Tests (3 kingdoms, 2,500 ticks, up to 5,300 citizens):** 540 route maps, none evicted, no request ever left waiting; about 1.6 ms per frame in the Editor; 25 tracked commuters all arrived or changed job within 120 ticks; after a forced secession the loyal residents walked home in 5 ticks with no jumps. Not yet tested at the full 10,000 citizens.
+- **Stage 2 (armies marching to war) and Stage 3 (crossing water) are designed in outline only**; each needs its own design session.
 
 ---
 

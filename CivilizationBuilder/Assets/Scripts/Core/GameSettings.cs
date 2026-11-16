@@ -97,4 +97,10 @@ public class GameSettings : ScriptableObject
     [Range(0f, 1f)] public float CitizenMoveChance = 0.35f;
     [Tooltip("Width of a citizen's dot on the map, in tiles")]
     public float CitizenDotSize = 0.25f;
+
+    [Header("Pathfinding")]
+    [Tooltip("Most new route maps (one per destination tile) built in a single tick; further requests get PathStep.Pending and retry on a later tick")]
+    public int PathFieldsPerTick = 8;
+    [Tooltip("Route maps kept in memory (about 5 KB each); beyond this the least recently used one is dropped and rebuilt if needed again")]
+    public int PathFieldCacheSize = 1024;
 }

@@ -19,6 +19,7 @@
 - **EventBus decoupling:** Systems never hold direct references to each other. They publish typed struct events; other systems and UI subscribe. Always unsubscribe in `OnDestroy()`.
 - **ScriptableObjects for data:** `TerrainData`, `GameSettings`, `EraDefinition`, `GodPowerDefinition`, `ResourceType` are ScriptableObject assets. Never write to their fields at runtime — changes persist between Editor play sessions.
 - **All civs are AI-controlled:** `Civilization.AI` is always active. There is no player-owned civ. `CivilizationManager` is the only class that creates or destroys `Civilization` instances.
+- **Movement goes through PathSystem:** anything that walks asks `PathSystem.GetStep(from, dest, out next)` for its next tile. Walkers may cross any passable land regardless of owner; mountains and ocean block. Route maps assume terrain never changes after generation. Citizens' logic uses `TileX/TileY`; `PosX/PosY` is for drawing only and lags during a multi-tick step.
 - **WorldMap is authoritative:** `TileInfo.OwnerCivId == -1` means unclaimed. Always guard against -1 before using it as a civ lookup. `TileInfo.Data` is null until `WorldGenerator.PopulateMap()` finishes.
 
 ### Folder Structure (`Assets/Scripts/`)
@@ -42,6 +43,9 @@ World/
   WorldRenderer.cs        ← Paints WorldMap to Unity Tilemap; one Tile instance per TerrainType
 
   WorldMapController.cs   ← Camera pan/zoom + tile hover highlight (Update-driven, not tick)
+
+Pathfinding/
+  PathSystem.cs           ← Shared routing: one cached route map (flow field) per destination tile; terrain move costs; landmass labels
 
 Civilization/
   Civilization.cs         ← Data model
@@ -103,7 +107,7 @@ GameSettings   ← Single GameSettings asset
 
 - **GameManager**: `GameManager` + `TickSystem`
 - **Grid**: child Tilemaps — **Tilemap** (terrain, order 0), **TerritoryTilemap** (order 1), **HoverOverlay** (order 2)
-- **WorldSystem**: all simulation systems + `MapInputHandler` + `CivPlacementController`
+- **WorldSystem**: all simulation systems (including `PathSystem`) + `MapInputHandler` + `CivPlacementController`
 - **WorldMapController**: standalone GameObject for camera/hover
 - **CitizenRenderer**: standalone GameObject (MeshFilter + MeshRenderer + `CitizenRenderer`), sorting order 3
 - **CityRenderer**: standalone GameObject (`CityRenderer`), markers at sorting order 4; `CitySystem` itself lives on WorldSystem

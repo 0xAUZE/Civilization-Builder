@@ -486,6 +486,7 @@ MonoBehaviour:
   disasterSystem: {fileID: 1570943748}
   godPowerSystem: {fileID: 1570943750}
   citizenManager: {fileID: 1570943747}
+  pathSystem: {fileID: 1570943753}
 --- !u!4 &603778562
 Transform:
   m_ObjectHideFlags: 0
@@ -1003,6 +1004,7 @@ GameObject:
   - component: {fileID: 1570943749}
   - component: {fileID: 1570943751}
   - component: {fileID: 1570943752}
+  - component: {fileID: 1570943753}
   m_Layer: 0
   m_Name: WorldSystem
   m_TagString: Untagged
@@ -1156,6 +1158,7 @@ MonoBehaviour:
   civManager: {fileID: 1570943743}
   worldMap: {fileID: 1570943741}
   citySystem: {fileID: 1570943752}
+  pathSystem: {fileID: 1570943753}
 --- !u!114 &1570943748
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1241,6 +1244,20 @@ MonoBehaviour:
   worldMap: {fileID: 1570943741}
   civManager: {fileID: 1570943743}
   citizenManager: {fileID: 1570943747}
+--- !u!114 &1570943753
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1570943738}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e0fa7446524869541b6ebd727e516b1f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PathSystem
+  settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
+  worldMap: {fileID: 1570943741}
 --- !u!1 &1587820536
 GameObject:
   m_ObjectHideFlags: 0
