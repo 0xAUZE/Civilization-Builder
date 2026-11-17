@@ -10,6 +10,7 @@ public class GodPowerSystem : MonoBehaviour
     [SerializeField] private WorldMap             worldMap;
     [SerializeField] private CitizenManager       citizenManager;
     [SerializeField] private CitySystem           citySystem;
+    [SerializeField] private WarSystem            warSystem; // optional: borrowed from GameManager if empty
     [SerializeField] private GodPowerDefinition[] godPowers; // assign 6 assets in Inspector order
 
     // Immediate loyalty swing (points, 0–100 scale) each power causes among the civ's citizens
@@ -25,6 +26,10 @@ public class GodPowerSystem : MonoBehaviour
 
     public void Initialize()
     {
+        // Same fallback as CitizenManager's PathSystem: an empty slot borrows GameManager's
+        if (warSystem == null && GameManager.Instance != null)
+            warSystem = GameManager.Instance.WarSystem;
+
         EventBus.Subscribe<TickEvent>(OnTick);
         EventBus.Subscribe<CivSelectedEvent>(OnCivSelected);
         EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
@@ -112,15 +117,16 @@ public class GodPowerSystem : MonoBehaviour
 
     private void InciteWar(Civilization civ)
     {
-        // Force war with the first valid non-war border neighbor; fizzles if none exists.
+        if (warSystem == null) { Debug.LogWarning("GodPowerSystem: no WarSystem; Incite War fizzles."); return; }
+
+        // Force war with the first border neighbour that can take one; fizzles if none can.
+        // force: a god ignores truces and the land-route rule. DeclareWar still refuses a dead
+        // kingdom or one already at war with this one, and returns whether a war started.
         foreach (var id in DiplomacyStrategy.FindNeighboringCivIds(civ, worldMap))
         {
             var neighbor = civManager.GetCiv(id);
-            if (neighbor == null || neighbor.IsCollapsed || civ.AtWarWith.Contains(id)) continue;
-            civ.DeclareWar(id);
-            neighbor.DeclareWar(civ.Id);
-            EventBus.Publish(new WarDeclaredEvent(civ.Id, id));
-            return;
+            if (neighbor == null) continue;
+            if (warSystem.DeclareWar(civ, neighbor, force: true)) return;
         }
     }
 
@@ -134,12 +140,13 @@ public class GodPowerSystem : MonoBehaviour
 
     private void BrokerPeace(Civilization civ)
     {
+        if (warSystem == null) { Debug.LogWarning("GodPowerSystem: no WarSystem; Broker Peace fizzles."); return; }
+
+        // Snapshot the set: MakePeace removes from AtWarWith while we would be walking it
         foreach (var enemyId in new List<int>(civ.AtWarWith))
         {
             var enemy = civManager.GetCiv(enemyId);
-            if (enemy != null) enemy.EndWar(civ.Id);
-            civ.EndWar(enemyId);
-            EventBus.Publish(new WarEndedEvent(civ.Id, enemyId));
+            if (enemy != null) warSystem.MakePeace(civ, enemy);
         }
     }
 

@@ -22,6 +22,7 @@ public class EventLogUI : MonoBehaviour
         BuildUI();
         EventBus.Subscribe<WarDeclaredEvent>(OnWarDeclared);
         EventBus.Subscribe<WarEndedEvent>(OnWarEnded);
+        EventBus.Subscribe<PeaceMadeEvent>(OnPeaceMade);
         EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
         EventBus.Subscribe<EraAdvancedEvent>(OnEraAdvanced);
         EventBus.Subscribe<DisasterEvent>(OnDisaster);
@@ -33,6 +34,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<CitySecededEvent>(OnCitySeceded);
         EventBus.Subscribe<CityJoinedRebellionEvent>(OnCityJoinedRebellion);
         EventBus.Subscribe<CityLostEvent>(OnCityLost);
+        EventBus.Subscribe<CityCapturedEvent>(OnCityCaptured);
         EventBus.Subscribe<CivRelocatedEvent>(OnCivRelocated);
         EventBus.Subscribe<CivTrappedEvent>(OnCivTrapped);
     }
@@ -41,6 +43,7 @@ public class EventLogUI : MonoBehaviour
     {
         EventBus.Unsubscribe<WarDeclaredEvent>(OnWarDeclared);
         EventBus.Unsubscribe<WarEndedEvent>(OnWarEnded);
+        EventBus.Unsubscribe<PeaceMadeEvent>(OnPeaceMade);
         EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
         EventBus.Unsubscribe<EraAdvancedEvent>(OnEraAdvanced);
         EventBus.Unsubscribe<DisasterEvent>(OnDisaster);
@@ -52,6 +55,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<CitySecededEvent>(OnCitySeceded);
         EventBus.Unsubscribe<CityJoinedRebellionEvent>(OnCityJoinedRebellion);
         EventBus.Unsubscribe<CityLostEvent>(OnCityLost);
+        EventBus.Unsubscribe<CityCapturedEvent>(OnCityCaptured);
         EventBus.Unsubscribe<CivRelocatedEvent>(OnCivRelocated);
         EventBus.Unsubscribe<CivTrappedEvent>(OnCivTrapped);
     }
@@ -107,6 +111,9 @@ public class EventLogUI : MonoBehaviour
 
     private void OnWarEnded(WarEndedEvent e) =>
         Log($"{CivName(e.WinnerCivId)} defeats {CivName(e.LoserCivId)}");
+
+    private void OnPeaceMade(PeaceMadeEvent e) =>
+        Log($"<color=#88DD88>{CivName(e.CivAId)}</color> and <color=#88DD88>{CivName(e.CivBId)}</color> make peace");
 
     private void OnCivCollapsed(CivCollapsedEvent e) =>
         Log($"<color=#888888>{CivName(e.CivId)}</color> collapses <color=#888888>({e.Reason})</color>");
@@ -164,6 +171,10 @@ public class EventLogUI : MonoBehaviour
 
     private void OnCityLost(CityLostEvent e) =>
         Log($"<color=#888888>{e.CityName}</color> falls — lost to {CivName(e.CivId)}");
+
+    private void OnCityCaptured(CityCapturedEvent e) =>
+        Log($"<color=#FF6666>{CivName(e.ConquerorCivId)}</color> captures " +
+            $"{(e.WasCapital ? "the capital " : "")}{e.CityName} from {CivName(e.LoserCivId)}");
 
     private void OnCivRelocated(CivRelocatedEvent e) =>
         Log($"<color=#AADDFF>{CivName(e.CivId)}</color> descends from the mountains");

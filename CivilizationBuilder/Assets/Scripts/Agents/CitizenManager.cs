@@ -11,11 +11,13 @@ public class CitizenManager : MonoBehaviour
     [SerializeField] private WorldMap            worldMap; // tile ownership lookups for movement
     [SerializeField] private CitySystem          citySystem; // loyalty targets + per-city aggregates
     [SerializeField] private PathSystem          pathSystem; // route maps for trips; optional (see Initialize)
+    [SerializeField] private WarSystem           warSystem;  // army march targets; optional (see Initialize)
 
     private const byte  StartingLoyalty      = 60;  // newborns and placed citizens: mildly loyal
     private const byte  DefectorLoyalty      = 75;  // rebels start out keen on the king they chose
     private const float PersonalLoyaltyBias  = 25f; // × (faith − aggression): the devout are easier to please
     private const float AtWorkShuffleChance  = 0.15f; // chance per tick a worker shifts position near their workplace
+    private const uint  GarrisonSalt         = 0x6A09E667u; // own salt for the "stays home as garrison" roll
 
     // Flat array — all civs' citizens in one allocation, indexed by slot number.
     private Citizen[]  _citizens;
@@ -62,6 +64,9 @@ public class CitizenManager : MonoBehaviour
     // component to null runs Unity's overloaded == (it asks the engine whether the object
     // still exists), which isn't something to repeat 10,000 times a tick.
     private bool _hasPathSystem;
+    // Same idea for army orders. Following one needs the WarSystem (march targets) and the
+    // CitySystem (a soldier's home city), so this is true only when both are present.
+    private bool _hasWarSystem;
 
     // ── Name generation tables ────────────────────────────────────────────────
     private static readonly string[] Prefixes =
@@ -83,6 +88,13 @@ public class CitizenManager : MonoBehaviour
         _hasPathSystem = pathSystem != null;
         if (!_hasPathSystem)
             Debug.LogWarning("CitizenManager: no PathSystem assigned; citizens will use greedy steps and cannot cross foreign land.");
+
+        // Same borrow for the WarSystem. GameManager initializes it AFTER this system, but
+        // borrowing only needs the component to exist, not to be initialized. Without one,
+        // nobody is ever given an army order, so movement is unchanged.
+        if (warSystem == null && GameManager.Instance != null)
+            warSystem = GameManager.Instance.WarSystem;
+        _hasWarSystem = warSystem != null && citySystem != null;
 
         _citizens  = new Citizen[settings.MaxCitizens];
         _freeSlots = new Stack<int>(settings.MaxCitizens);
@@ -184,6 +196,25 @@ public class CitizenManager : MonoBehaviour
     {
         if (citySystem == null) return;
 
+        // Soldiers under orders (marching, coming back or defending) belong to their HOME city wherever
+        // they stand, usually outside the kingdom. Checked before the "outside any district"
+        // skip below, which would otherwise drop them from the census.
+        if (c.Order != (byte)ArmyOrder.None)
+        {
+            // ArmyCity holds City.Id + 1, so - 1 gives the id (and -1, i.e. none, for 0)
+            var home = citySystem.GetCity(c.ArmyCity - 1);
+            // The Job test is defensive: only soldiers are ever given orders
+            if (home == null || home.CivId != c.CivId || c.Job != CitizenJob.Soldier)
+            {
+                Demobilise(ref c); // home city lost or seceded: service over
+                return;
+            }
+            // Counted at home so the city doesn't hire a replacement while its army is away.
+            // No job review or loyalty drift until they are back.
+            citySystem.ReportSample(home, c.Loyalty, CitizenJob.Soldier);
+            return;
+        }
+
         // Citizens standing outside their kingdom's districts (crossing foreign or unclaimed
         // land on a trip, or stranded) are skipped this sweep: their job and loyalty are left
         // as they are, and they are missing from their city's head-count until next time.
@@ -191,6 +222,12 @@ public class CitizenManager : MonoBehaviour
         if (city == null) return;
 
         UpdateJob(ref c, city, tick);
+        // "The army of a city" is exactly the soldiers its census counts: a soldier joins the
+        // army of whichever city reviewed them; anyone who is not a soldier has no army.
+        c.ArmyCity = c.Job == CitizenJob.Soldier ? (ushort)(city.Id + 1) : (ushort)0;
+        // A soldier hired (or back home) while his city is under siege joins its defence now.
+        // Order is always None here: anyone under orders took the branch above.
+        if (c.Job == CitizenJob.Soldier && city.UnderAttack) c.Order = (byte)ArmyOrder.Defend;
         UpdateLoyalty(ref c, city);
         citySystem.ReportSample(city, c.Loyalty, c.Job);
     }
@@ -326,6 +363,16 @@ public class CitizenManager : MonoBehaviour
             return;
         }
 
+        // A soldier in a fight stands his ground until it is decided. WarSystem records, per
+        // tile, which kingdoms fought there in its latest pass, so only soldiers whose own
+        // kingdom is in the fight hold; anyone else on the tile walks on.
+        if (c.Job == CitizenJob.Soldier && _hasWarSystem &&
+            warSystem.IsBattleTile(new Vector2Int(c.TileX, c.TileY), c.CivId)) return;
+
+        // Army orders outrank every trip below (migrating, commuting, heading home). Almost
+        // everyone has no order, so for them this costs one byte compare.
+        if (c.Order != (byte)ArmyOrder.None && FollowOrder(ref c, tick)) return;
+
         var  here      = new Vector2Int(c.TileX, c.TileY);
         bool onOwnLand = IsOwnedBy(here, c.CivId);
         var  civ       = civManager.GetCiv(c.CivId); // O(1) list lookup; null for a bad id
@@ -436,6 +483,200 @@ public class CitizenManager : MonoBehaviour
             if (!IsOwnedBy(spot, c.CivId)) continue;
             BeginStep(ref c, spot, r);
             return;
+        }
+    }
+
+    // One tick of an army order. Returns true when the order used the tick (a step, a wait for
+    // a route map, or holding position); false when the order is over and the citizen should
+    // carry on with MoveCitizen's ordinary logic this same tick.
+    private bool FollowOrder(ref Citizen c, uint tick)
+    {
+        var  here = new Vector2Int(c.TileX, c.TileY);
+        // Same roll MoveCitizen makes; here it only salts the step timing and landing spot
+        uint r    = Hash(c.Seed ^ (tick * 0x9E3779B1u));
+
+        // Defend has its own rules and never turns into Return, so it returns here and can't
+        // fall into the Return code below
+        if (c.Order == (byte)ArmyOrder.Defend) return HoldCity(ref c, here, r);
+
+        if (c.Order == (byte)ArmyOrder.March)
+        {
+            // `out var target` declares the variable inline; it is only filled in when this returns true
+            if (_hasWarSystem && warSystem.TryGetMarchTile(c.ArmyCity - 1, out var target))
+            {
+                // Within a tile of the enemy city: hold here. That is inside its siege radius, and
+                // WarSystem's battle pass fights anyone who meets them.
+                if ((target - here).sqrMagnitude <= 2) return true;
+
+                var result = RouteStep(here, target, out var next);
+                if (result == PathStep.Step)
+                {
+                    BeginStep(ref c, next, r);
+                    return true;
+                }
+                if (result == PathStep.Pending || result == PathStep.Arrived) return true;
+                // Unreachable: no land route to the target; head home instead (below)
+            }
+            // The order is gone (peace, target lost, no route): start home this same tick
+            c.Order = (byte)ArmyOrder.Return;
+        }
+
+        // ── Return: walk back into the home city's district ──
+        var home = _hasWarSystem ? citySystem.GetCity(c.ArmyCity - 1) : null;
+        if (home == null || home.CivId != c.CivId)
+        {
+            // Home city lost, captured or seceded. The ordinary logic below walks them home, or
+            // places them on their kingdom's land if no route exists.
+            Demobilise(ref c);
+            return false;
+        }
+        if (citySystem.GetCityAt(here, c.CivId) == home)
+        {
+            c.Order = (byte)ArmyOrder.None; // home: back to ordinary garrison duty
+            return false;
+        }
+
+        var back = RouteStep(here, home.Tile, out var step);
+        if (back == PathStep.Step)
+        {
+            BeginStep(ref c, step, r);
+            return true;
+        }
+        if (back == PathStep.Pending) return true;
+        // No route home: stand down and let the ordinary logic (including the rescue for
+        // someone stranded off their kingdom's land) take over
+        c.Order = (byte)ArmyOrder.None;
+        return false;
+    }
+
+    // One tick of the Defend order: walk to the home city's tile and hold ON it while the city
+    // is under attack. Attackers hold within a tile of that same tile (FollowOrder), so every
+    // besieger who has arrived stands next to every defender who has, and the fight always
+    // comes to a decision. Same return meaning as FollowOrder.
+    private bool HoldCity(ref Citizen c, Vector2Int here, uint r)
+    {
+        var home = _hasWarSystem ? citySystem.GetCity(c.ArmyCity - 1) : null;
+        if (home == null || home.CivId != c.CivId || c.Job != CitizenJob.Soldier)
+        {
+            Demobilise(ref c); // home city lost or captured: service over
+            return false;
+        }
+
+        // Siege lifted. Checked here as well as by StandDownGarrison, so a missed stand-down
+        // corrects itself.
+        if (!home.UnderAttack)
+        {
+            c.Order = (byte)ArmyOrder.None;
+            return false;
+        }
+
+        // On the city tile: hold. Checked here instead of relying on RouteStep's Arrived,
+        // because without a PathSystem every route comes back Unreachable, even from the
+        // destination itself.
+        if (here == home.Tile) return true;
+
+        var result = RouteStep(here, home.Tile, out var next);
+        if (result == PathStep.Step)
+        {
+            BeginStep(ref c, next, r);
+            return true;
+        }
+        if (result == PathStep.Pending || result == PathStep.Arrived) return true;
+        // No route to the city: give up the order and carry on as usual
+        c.Order = (byte)ArmyOrder.None;
+        return false;
+    }
+
+    // Ends a soldier's service. Every way out of soldiering must clear ArmyCity and Order too,
+    // or a stale home city could later send a non-soldier to war.
+    private static void Demobilise(ref Citizen c)
+    {
+        c.Job      = CitizenJob.None;
+        c.WorkX    = -1;
+        c.WorkY    = -1;
+        c.ArmyCity = 0;
+        c.Order    = (byte)ArmyOrder.None;
+    }
+
+    // ── Armies (orders come from WarSystem) ───────────────────────────────────
+
+    // Sends a city's army out: every living soldier of that city who is not already under
+    // orders starts marching, except the garrison, who stay home. WarSystem has stored the
+    // target; MoveCitizen reads it each step. WarSystem calls this again for reinforcements.
+    // The garrison roll is a hash of each soldier's seed, so the same people stay home every time.
+    public void DeployArmy(int cityId)
+    {
+        var city = citySystem != null ? citySystem.GetCity(cityId) : null;
+        if (city == null) return;
+
+        ushort tag   = (ushort)(cityId + 1); // ArmyCity stores City.Id + 1
+        int    civId = city.CivId;           // a loyal soldier left behind by a secession or capture
+                                             // can still carry the old tag; never march them for the new owner
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.ArmyCity != tag || c.CivId != civId) continue;
+            if (c.Job != CitizenJob.Soldier || c.Order != (byte)ArmyOrder.None) continue;
+            // (hash & 0xFFFF) / 65535 is a fixed number in [0,1] for this person: below the share = garrison
+            if ((Hash(c.Seed ^ GarrisonSalt) & 0xFFFF) / 65535f < settings.ArmyGarrisonShare) continue;
+            c.Order = (byte)ArmyOrder.March;
+        }
+    }
+
+    // A city has come under attack: its soldiers at home (no other orders) walk to the city
+    // tile and hold on it. Its army abroad stays on campaign. Only soldiers of the city's
+    // current kingdom.
+    public void RallyGarrison(int cityId)
+    {
+        var city = citySystem != null ? citySystem.GetCity(cityId) : null;
+        if (city == null) return;
+
+        ushort tag   = (ushort)(cityId + 1);
+        int    civId = city.CivId;
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.ArmyCity != tag || c.CivId != civId) continue;
+            if (c.Job != CitizenJob.Soldier || c.Order != (byte)ArmyOrder.None) continue;
+            c.Order = (byte)ArmyOrder.Defend;
+        }
+    }
+
+    // The siege is over: the city's defenders go back to ordinary garrison duty.
+    public void StandDownGarrison(int cityId)
+    {
+        ushort tag = (ushort)(cityId + 1);
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.ArmyCity != tag || c.Order != (byte)ArmyOrder.Defend) continue;
+            c.Order = (byte)ArmyOrder.None;
+        }
+    }
+
+    // Calls a city's marching army home. Soldiers already returning are left alone.
+    public void RecallArmy(int cityId)
+    {
+        ushort tag = (ushort)(cityId + 1);
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.ArmyCity != tag || c.Order != (byte)ArmyOrder.March) continue;
+            c.Order = (byte)ArmyOrder.Return;
+        }
+    }
+
+    // Marching soldiers per home city, in one pass. counts is indexed by city id; the caller
+    // sizes and clears it.
+    public void CountDeployedByCity(int[] counts)
+    {
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.Order != (byte)ArmyOrder.March || c.Job != CitizenJob.Soldier) continue;
+            int city = c.ArmyCity - 1;
+            // Casting to uint turns a negative index into a huge one, so one compare checks both ends
+            if ((uint)city < (uint)counts.Length) counts[city]++;
         }
     }
 
@@ -764,12 +1005,19 @@ public class CitizenManager : MonoBehaviour
         return notable;
     }
 
-    // A city has seceded: `to` now owns its district. Residents (citizens of `from`
-    // standing on that land) choose sides — those with loyalty below the threshold join
-    // the new civ where they stand; the rest stay with `from` and, now on foreign soil,
-    // walk back to the old kingdom's land (MoveCitizen; placed there directly if no land
+    // A city has seceded or been captured: `to` now owns its district. Residents (citizens of
+    // `from` standing on that land) choose sides. Those with loyalty below the threshold join
+    // `to` where they stand, with joinerLoyalty. The rest stay with `from` and, now on foreign
+    // soil, walk back to the old kingdom's land (MoveCitizen; placed there directly if no land
     // route exists). Returns how many defected.
-    public int DefectCitizens(Civilization from, Civilization to, int loyaltyThreshold)
+    //   forceMinimum — a new rebel kingdom needs people, so passes 2–3 sweep some along; a
+    //                  conqueror needs no minimum following (false).
+    //   onlyCityId   — when ≥ 0, only `to`-owned tiles administered by that city count as the
+    //                  district. A conqueror already owns other land, and the loser's soldiers
+    //                  besieging its other cities must not be taken for residents of this one.
+    public int DefectCitizens(Civilization from, Civilization to, int loyaltyThreshold,
+                              byte joinerLoyalty = DefectorLoyalty, bool forceMinimum = true,
+                              int onlyCityId = -1)
     {
         _civPopulations.TryGetValue(from.Id, out int fromPop);
         int limit     = Mathf.Max(0, fromPop - 1); // the old kingdom always keeps at least one citizen
@@ -781,54 +1029,92 @@ public class CitizenManager : MonoBehaviour
         {
             ref Citizen c = ref _citizens[i];
             if (!c.Alive || c.CivId != from.Id) continue;
-            if (!IsOwnedBy(new Vector2Int(c.TileX, c.TileY), to.Id)) continue;
+            if (!IsResident(c.TileX, c.TileY, to.Id, onlyCityId)) continue;
             residents++;
             if (c.Loyalty >= loyaltyThreshold || moved >= limit) continue;
-            Defect(ref c, to);
+            Defect(ref c, to, joinerLoyalty);
             moved++;
         }
 
-        // Pass 2: a new kingdom needs people. If too few chose the prince, the remaining
-        // residents are swept along until at least a quarter of them (minimum one) have joined.
-        int minimum = Mathf.Min(limit, Mathf.Max(1, residents / 4));
-        for (int i = 0; i < _slotHighWater && moved < minimum; i++)
+        if (forceMinimum)
         {
-            ref Citizen c = ref _citizens[i];
-            if (!c.Alive || c.CivId != from.Id) continue;
-            if (!IsOwnedBy(new Vector2Int(c.TileX, c.TileY), to.Id)) continue;
-            Defect(ref c, to);
-            moved++;
-        }
+            // Pass 2: a new kingdom needs people. If too few chose the prince, the remaining
+            // residents are swept along until at least a quarter of them (minimum one) have joined.
+            int minimum = Mathf.Min(limit, Mathf.Max(1, residents / 4));
+            for (int i = 0; i < _slotHighWater && moved < minimum; i++)
+            {
+                ref Citizen c = ref _citizens[i];
+                if (!c.Alive || c.CivId != from.Id) continue;
+                if (!IsResident(c.TileX, c.TileY, to.Id, onlyCityId)) continue;
+                Defect(ref c, to, joinerLoyalty);
+                moved++;
+            }
 
-        // Pass 3: the district was empty — take anyone, so the new kingdom isn't born with
-        // zero citizens. They keep their position and, standing on foreign soil, walk over to
-        // the new kingdom's land (or are placed there if no land route exists).
-        for (int i = 0; i < _slotHighWater && moved < minimum; i++)
-        {
-            ref Citizen c = ref _citizens[i];
-            if (!c.Alive || c.CivId != from.Id) continue;
-            Defect(ref c, to);
-            moved++;
+            // Pass 3: the district was empty — take anyone, so the new kingdom isn't born with
+            // zero citizens. They keep their position and, standing on foreign soil, walk over to
+            // the new kingdom's land (or are placed there if no land route exists).
+            for (int i = 0; i < _slotHighWater && moved < minimum; i++)
+            {
+                ref Citizen c = ref _citizens[i];
+                if (!c.Alive || c.CivId != from.Id) continue;
+                Defect(ref c, to, joinerLoyalty);
+                moved++;
+            }
         }
 
         _civPopulations.TryGetValue(to.Id, out int toPop);
         _civPopulations[from.Id] = Mathf.Max(0, fromPop - moved);
         _civPopulations[to.Id]   = toPop + moved;
 
-        // Write through the setters so PeakPopulation stays correct on the rebel side
+        // Write through the setters so PeakPopulation stays correct on the receiving side
         from.Population = _civPopulations[from.Id];
         to.Population   = _civPopulations[to.Id];
         return moved;
     }
 
-    private static void Defect(ref Citizen c, Civilization to)
+    // A kingdom's last city has fallen: every living citizen of `from`, wherever they stand,
+    // becomes a citizen of `to`. Soldiers abroad become `to`'s unemployed and walk to its land
+    // through the ordinary movement code. Returns how many moved.
+    public int AbsorbCitizens(Civilization from, Civilization to, byte loyalty)
+    {
+        int moved = 0;
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != from.Id) continue;
+            Defect(ref c, to, loyalty);
+            moved++;
+        }
+
+        _civPopulations.TryGetValue(to.Id, out int toPop);
+        _civPopulations[from.Id] = 0;
+        _civPopulations[to.Id]   = toPop + moved;
+
+        from.Population = 0;
+        to.Population   = _civPopulations[to.Id]; // setter keeps PeakPopulation right
+        return moved;
+    }
+
+    // Standing on land `civId` owns and, if onlyCityId ≥ 0, administered by that city.
+    // GetTile returns null off-map, which counts as not resident.
+    private bool IsResident(short x, short y, int civId, int onlyCityId)
+    {
+        var info = worldMap.GetTile(new Vector2Int(x, y));
+        return info != null && info.OwnerCivId == civId &&
+               (onlyCityId < 0 || info.CityId == onlyCityId);
+    }
+
+    private static void Defect(ref Citizen c, Civilization to, byte loyalty)
     {
         c.CivId   = to.Id;
-        c.Loyalty = DefectorLoyalty;
-        // Their old job was with the old kingdom; the new capital's job board takes over
-        c.Job   = CitizenJob.None;
-        c.WorkX = -1;
-        c.WorkY = -1;
+        c.Loyalty = loyalty;
+        // Their old job was with the old kingdom; the new kingdom's job board takes over.
+        // That includes soldiering: no home army, no orders.
+        c.Job      = CitizenJob.None;
+        c.WorkX    = -1;
+        c.WorkY    = -1;
+        c.ArmyCity = 0;
+        c.Order    = (byte)ArmyOrder.None;
     }
 
     // ── Spawning / killing ────────────────────────────────────────────────────
@@ -894,6 +1180,24 @@ public class CitizenManager : MonoBehaviour
             civ.Population = _civPopulations[civ.Id];
             return;
         }
+    }
+
+    // Kills one specific citizen (WarSystem's battles). Same bookkeeping as the other kill
+    // methods, with no scan. Returns false if the slot is out of range or already free.
+    public bool KillCitizen(int slot)
+    {
+        // _slotHighWater is 0 before Initialize, so this also guards a null _citizens array
+        if ((uint)slot >= (uint)_slotHighWater) return false;
+        if (!_citizens[slot].Alive) return false;
+
+        int civId = _citizens[slot].CivId;
+        FreeCitizenSlot(slot);
+
+        _civPopulations.TryGetValue(civId, out int population);
+        _civPopulations[civId] = Mathf.Max(0, population - 1);
+        var civ = civManager.GetCiv(civId);
+        if (civ != null) civ.Population = _civPopulations[civId]; // setter keeps PeakPopulation right
+        return true;
     }
 
     private void FreeCitizenSlot(int slot)

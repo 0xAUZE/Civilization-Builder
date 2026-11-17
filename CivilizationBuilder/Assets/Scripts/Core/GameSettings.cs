@@ -64,8 +64,6 @@ public class GameSettings : ScriptableObject
     [Range(0f, 1f)] public float SoldierSharePeace = 0.05f;
     [Tooltip("Share of each city's residents called up as soldiers while the kingdom is at war")]
     [Range(0f, 1f)] public float SoldierShareWar = 0.25f;
-    [Tooltip("Military strength each soldier adds (on top of 1 per owned tile)")]
-    public float StrengthPerSoldier = 0.1f;
     [Tooltip("Loyalty points an unemployed citizen's target is lowered by")]
     public float UnemployedLoyaltyPenalty = 8f;
 
@@ -87,6 +85,32 @@ public class GameSettings : ScriptableObject
     [Header("War")]
     [Tooltip("Military strength ratio required to declare war on a bordering civ")]
     public float WarDeclarationRatio = 1.5f;
+    [Tooltip("A city needs at least this many soldiers before its army marches")]
+    public int   ArmyMinSize = 5;
+    [Tooltip("...and at least this share of its soldier quota filled")]
+    [Range(0f, 1f)] public float ArmyReadyShare = 0.7f;
+    [Tooltip("Military strength each living city adds to its kingdom (each soldier adds 1)")]
+    public float StrengthPerCity = 5f;
+    [Tooltip("A war with no progress for this many ticks ends in a white peace")]
+    public int   WarStalemateTicks = 600;
+    [Tooltip("After peace, the two kingdoms cannot declare war on each other for this many ticks")]
+    public int   TruceTicks = 1000;
+    [Tooltip("Chance per tick that a soldier dies in an even fight (as many enemies as friends within 3×3 tiles, himself included), before the odds exponent and the defender's advantage")]
+    [Range(0f, 1f)] public float BattleLethality = 0.08f;
+    [Tooltip("How much numbers count in a fight. 0.5 = both sides lose the same number of soldiers however lopsided the fight; 1 = losses fall in proportion to how badly a side is outnumbered; in between, numbers help but less sharply")]
+    [Range(0.5f, 1f)] public float BattleOddsExponent = 0.75f;
+    [Tooltip("Multiplies a soldier's death chance while he fights on a tile his own kingdom owns")]
+    [Range(0f, 1f)] public float DefenderAdvantage = 0.7f;
+    [Tooltip("Marching enemy soldiers within this many tiles of a city (a square around it) lay siege to it")]
+    public int   SiegeRadius = 2;
+    [Tooltip("Capture progress (out of 100) gained per tick while a city has besiegers and no defenders")]
+    public float CaptureRatePerTick = 2f;
+    [Tooltip("Capture progress lost per tick while no enemy soldiers are near the city")]
+    public float CaptureDecayPerTick = 1f;
+    [Tooltip("Loyalty (0–100) of the residents who go over to a conqueror")]
+    public int   ConqueredLoyalty = 45;
+    [Tooltip("Share of a city's soldiers who stay home as a garrison when its army marches")]
+    [Range(0f, 1f)] public float ArmyGarrisonShare = 0.3f;
 
     [Header("Citizens")]
     [Tooltip("Hard cap on total living citizens across all civs")]

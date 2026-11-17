@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 // Drives per-tick AI decisions for one civilization.
@@ -14,7 +13,7 @@ public class CivAI
     public CivAI(Civilization civ) { Civ = civ; }
 
     public void Tick(int tickCount, WorldMap worldMap, CivilizationManager civManager,
-                     CollapseSystem collapseSystem, GameSettings settings,
+                     WarSystem warSystem, GameSettings settings,
                      CitizenManager citizenManager)
     {
         // 0. Relocate — a kingdom founded on a foodless mountain moves down to lower ground.
@@ -38,14 +37,11 @@ public class CivAI
 
         // No "stop when starving" step: a hungry kingdom keeps expanding to reach more farmland.
 
-        // 1. War actions — attack current enemies; war consumes the full tick budget
-        if (Civ.AtWarWith.Count > 0)
-        {
-            ExecuteWarActions(worldMap, civManager, collapseSystem);
-            return;
-        }
+        // A kingdom at war still takes its normal turn: the fighting is done by its armies
+        // (WarSystem), not here. It won't open a second war, because EvaluateWarDeclaration
+        // refuses while the kingdom is already at war.
 
-        // 2. Expand into unclaimed land
+        // 1. Expand into unclaimed land
         var expansionTarget = ExpansionStrategy.BestTarget(Civ, worldMap);
         if (expansionTarget.HasValue)
         {
@@ -55,7 +51,10 @@ public class CivAI
             return; // used the action — skip war evaluation this tick
         }
 
-        // 3. Declare war if expansion is impossible and a weak neighbor exists.
+        // 2. Declare war if expansion is impossible and a weak neighbor exists.
+        // No WarSystem (unwired scene) → no wars at all; CivilizationManager logged that once.
+        if (warSystem == null) return;
+
         // Aggressive leaders (TraitAggression → 1) lower the required strength ratio;
         // peaceful leaders (TraitAggression → 0) raise it. Neutral leader (0.5) = base ratio.
         var   leader         = citizenManager?.GetLeader(Civ.Id);
@@ -63,55 +62,8 @@ public class CivAI
         float effectiveRatio = settings.WarDeclarationRatio * (1.5f - leaderAgg);
 
         var warTarget = DiplomacyStrategy.EvaluateWarDeclaration(
-            Civ, civManager.AllCivs, worldMap, effectiveRatio);
-        if (warTarget != null)
-        {
-            Civ.DeclareWar(warTarget.Id);
-            warTarget.DeclareWar(Civ.Id); // war is always mutual
-            EventBus.Publish(new WarDeclaredEvent(Civ.Id, warTarget.Id));
-        }
-    }
-
-    // ── War execution ─────────────────────────────────────────────────────────
-
-    private void ExecuteWarActions(WorldMap worldMap, CivilizationManager civManager,
-                                   CollapseSystem collapseSystem)
-    {
-        // Snapshot the set — EndWar() modifies AtWarWith during iteration
-        foreach (var enemyId in new List<int>(Civ.AtWarWith))
-        {
-            var enemy = civManager.GetCiv(enemyId);
-            if (enemy == null || enemy.IsCollapsed)
-            {
-                Civ.EndWar(enemyId);
-                continue;
-            }
-            AttackEnemy(enemy, worldMap, collapseSystem);
-        }
-    }
-
-    private void AttackEnemy(Civilization enemy, WorldMap worldMap, CollapseSystem collapseSystem)
-    {
-        var target = DiplomacyStrategy.PickAttackTarget(Civ, enemy, worldMap);
-        if (!target.HasValue) return;
-
-        // Win probability scales with military advantage, clamped so neither side is ever hopeless
-        float ratio     = Civ.MilitaryStrength / Mathf.Max(1f, enemy.MilitaryStrength);
-        float winChance = Mathf.Clamp(ratio / (ratio + 1f), 0.1f, 0.9f);
-        if (Random.value >= winChance) return; // defender held the line
-
-        // Transfer the tile
-        worldMap.SetOwner(target.Value, Civ.Id);
-        enemy.LoseTile(target.Value);
-        Civ.ClaimTile(target.Value);
-        EventBus.Publish(new CivExpandedEvent(Civ.Id, target.Value));
-
-        // Capital captured → conquest collapse
-        if (target.Value == enemy.Capital)
-        {
-            collapseSystem.TriggerCollapse(enemy, "conquest");
-            Civ.EndWar(enemy.Id);
-            EventBus.Publish(new WarEndedEvent(Civ.Id, enemy.Id));
-        }
+            Civ, civManager.AllCivs, worldMap, effectiveRatio, warSystem);
+        // WarSystem sets AtWarWith on both sides and publishes WarDeclaredEvent
+        if (warTarget != null) warSystem.DeclareWar(Civ, warTarget);
     }
 }

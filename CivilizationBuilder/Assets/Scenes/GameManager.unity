@@ -487,6 +487,7 @@ MonoBehaviour:
   godPowerSystem: {fileID: 1570943750}
   citizenManager: {fileID: 1570943747}
   pathSystem: {fileID: 1570943753}
+  warSystem: {fileID: 1570943754}
 --- !u!4 &603778562
 Transform:
   m_ObjectHideFlags: 0
@@ -1005,6 +1006,7 @@ GameObject:
   - component: {fileID: 1570943751}
   - component: {fileID: 1570943752}
   - component: {fileID: 1570943753}
+  - component: {fileID: 1570943754}
   m_Layer: 0
   m_Name: WorldSystem
   m_TagString: Untagged
@@ -1093,8 +1095,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CivilizationManager
   settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
   worldMap: {fileID: 1570943741}
-  collapseSystem: {fileID: 1570943746}
   citizenManager: {fileID: 1570943747}
+  warSystem: {fileID: 1570943754}
 --- !u!114 &1570943744
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1159,6 +1161,7 @@ MonoBehaviour:
   worldMap: {fileID: 1570943741}
   citySystem: {fileID: 1570943752}
   pathSystem: {fileID: 1570943753}
+  warSystem: {fileID: 1570943754}
 --- !u!114 &1570943748
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1205,6 +1208,7 @@ MonoBehaviour:
   worldMap: {fileID: 1570943741}
   citizenManager: {fileID: 1570943747}
   citySystem: {fileID: 1570943752}
+  warSystem: {fileID: 1570943754}
   godPowers:
   - {fileID: 11400000, guid: 6338f370aa6d29047b2f951c468a8ef9, type: 2}
   - {fileID: 11400000, guid: 6723e182e4d09db4d8295f62b7a6d713, type: 2}
@@ -1258,6 +1262,25 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PathSystem
   settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
   worldMap: {fileID: 1570943741}
+--- !u!114 &1570943754
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1570943738}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 97f49f8008cc21a4ba74d1971e665757, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WarSystem
+  settings: {fileID: 11400000, guid: 325e80e1633922142b715ecd06e9b9fc, type: 2}
+  civManager: {fileID: 1570943743}
+  citySystem: {fileID: 1570943752}
+  citizenManager: {fileID: 1570943747}
+  pathSystem: {fileID: 1570943753}
+  worldMap: {fileID: 1570943741}
+  collapseSystem: {fileID: 1570943746}
 --- !u!1 &1587820536
 GameObject:
   m_ObjectHideFlags: 0

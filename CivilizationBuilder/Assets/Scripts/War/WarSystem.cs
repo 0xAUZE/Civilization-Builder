@@ -1,0 +1,915 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// Wars as objects with rules, and the armies that fight them.
+//
+// How the pieces fit:
+//   • Wars      — one record per pair of kingdoms at war. DeclareWar and MakePeace are the only
+//                 places that change Civilization.AtWarWith, so the records and AtWarWith
+//                 always agree. Peace starts a truce: the pair can't go to war again for
+//                 TruceTicks.
+//   • Armies    — each city of a kingdom at war may send its soldiers, less a garrison, against
+//                 the nearest enemy city on the same landmass, and later recruits after them.
+//                 This class only picks targets and gives orders (CitizenManager.DeployArmy /
+//                 RecallArmy / RallyGarrison). CitizenManager walks the soldiers, reading the
+//                 target each step through TryGetMarchTile.
+//   • Battles   — every tick, soldiers of warring kingdoms within a tile of an enemy may die:
+//                 BattleLethality × (enemies / friends) ^ BattleOddsExponent, so the side with
+//                 more men near the fight loses fewer of them. A soldier whose own kingdom fought
+//                 on his tile in the latest pass holds his ground (IsBattleTile); soldiers of
+//                 other kingdoms walk on through.
+//   • Sieges    — marching enemy soldiers near a city fill its capture meter unless its own
+//                 kingdom is fighting on or next to the city tile
+//                 (its garrison holds on the city tile itself, next to every besieger). At 100,
+//                 CitySystem.CaptureCity hands the city, its district and the residents who
+//                 choose to go over to the besieger. A kingdom that loses its last city is
+//                 absorbed and collapses (CollapseSystem.TriggerCollapse, reason "conquest").
+//   • Stalemate — a war with no progress (a filling or contested siege, or a capture) for
+//                 WarStalemateTicks ends in a white peace.
+public class WarSystem : MonoBehaviour
+{
+    [SerializeField] private GameSettings        settings;
+    [SerializeField] private CivilizationManager civManager;
+    [SerializeField] private CitySystem          citySystem;
+    [SerializeField] private CitizenManager      citizenManager;
+    [SerializeField] private PathSystem          pathSystem;     // land-route checks; borrowed from GameManager if empty
+    [SerializeField] private WorldMap            worldMap;       // map size and tile owners; found on this GameObject if empty
+    [SerializeField] private CollapseSystem      collapseSystem; // ends a kingdom whose last city falls; optional
+
+    // Ticks between reviews of army orders and stalemates. Matches one loyalty sweep at the
+    // default CitizenBatchDivisor (10), and ticks start at 1, so each review runs on the same
+    // tick a sweep completes and sees a fresh census.
+    private const int OrderReviewInterval = 10;
+    private const int NoTarget            = -1;
+    private const int NoSlot              = -1; // end of a tile's soldier list
+
+    // A class rather than a struct so NoteProgress can change a record in place
+    // (a struct taken out of a List is a copy).
+    private sealed class War
+    {
+        public int CivA;
+        public int CivB;
+        public int StartTick;
+        public int LastProgressTick;
+    }
+
+    private readonly List<War> _wars = new();
+
+    // Unordered pair of civ ids → tick until which they may not declare war on each other.
+    // Not a hot path, so a Dictionary is fine.
+    private readonly Dictionary<long, int> _truceUntil = new();
+
+    // Indexed by home city id: the id of the city its army is marching on, or NoTarget.
+    // Plain arrays because TryGetMarchTile runs for every marching soldier every step.
+    // They grow (doubling) as CitySystem founds cities; city ids are never reused.
+    private int[] _armyTarget = System.Array.Empty<int>();
+    // Scratch for CountDeployedByCity, kept as a field so reviews don't allocate
+    private int[] _deployed   = System.Array.Empty<int>();
+
+    // ── Battle pass scratch (allocated once in Initialize, reused every tick) ──
+    // Soldiers of warring kingdoms, bucketed by tile as singly linked lists threaded through
+    // two int arrays: _tileHead[tile] is the slot of the first soldier on that tile (NoSlot =
+    // none) and _nextInTile[slot] the slot of the next soldier on the same tile. Rebuilding
+    // them is one pass over the citizens with no allocation, unlike a List per tile.
+    // Tile index = y * width + x.
+    private int[] _tileHead    = System.Array.Empty<int>();
+    private int[] _nextInTile  = System.Array.Empty<int>();
+    // Tiles whose head was set in the latest pass, so only those are reset next pass
+    private readonly List<int> _occupiedTiles = new();
+    // Per tile: the tick of the latest pass that saw fighting there (-1 = never)
+    private int[] _battleStamp = System.Array.Empty<int>();
+    // Per tile: which kingdoms' soldiers on it had enemies in that pass, one bit per kingdom
+    // (see CivBit). Only meaningful while the tile's _battleStamp matches.
+    private ulong[] _battleCivs = System.Array.Empty<ulong>();
+    private int   _mapWidth;
+    private int   _mapHeight;
+
+    // Per civ id: is that kingdom at war with anyone? Rebuilt at the start of each pass so the
+    // bucketing doesn't look up a Civilization per citizen.
+    private bool[] _civAtWar = System.Array.Empty<bool>();
+    private int    _civCount;
+
+    // Soldiers per kingdom in one block of tiles. Parallel arrays searched linearly: only a
+    // handful of kingdoms ever meet in one place, so this beats a Dictionary and never allocates.
+    // Not readonly because they double (Array.Resize) if a block ever holds more kingdoms.
+    private int[] _tallyCiv     = new int[8];
+    private int[] _tallyCount   = new int[8];
+    private int[]   _tallyEnemies = new int[8];   // battles only: soldiers in the block hostile to that kingdom
+    private float[] _tallyChance  = new float[8]; // battles only: that kingdom's death chance per soldier, before DefenderAdvantage
+    private int   _tallyLen;
+
+    // Slots killed in this tick's battles, applied after every tile has been fought
+    private readonly List<int> _victims = new();
+    // Cities whose capture meter reached 100 this tick, resolved after the siege loop.
+    // A list of named tuples: each entry is a (CityId, ConquerorId) pair with readable names.
+    private readonly List<(int CityId, int ConquerorId)> _captureQueue = new();
+
+    // True while any city may have capture progress, a capturer or UnderAttack set. Lets the
+    // no-war ticks skip the city loop entirely once everything has been tidied.
+    private bool _siegeStateDirty;
+
+    private int  _currentTick;
+    private bool _hasPathSystem;
+    private bool _hasCollapseSystem;
+    private bool _initialized;
+
+    // ── Lifecycle ─────────────────────────────────────────────────────────────
+
+    // Called by GameManager after CitizenManager.Initialize().
+    public void Initialize()
+    {
+        // Every simulation system sits on the WorldSystem GameObject, so an empty slot is filled
+        // from this GameObject. GetComponent returns null when there is no such component.
+        if (worldMap == null)       worldMap       = GetComponent<WorldMap>();
+        if (collapseSystem == null) collapseSystem = GetComponent<CollapseSystem>();
+        if (collapseSystem == null && GameManager.Instance != null)
+            collapseSystem = GameManager.Instance.CollapseSystem;
+
+        if (settings == null || civManager == null || citySystem == null || citizenManager == null || worldMap == null)
+        {
+            Debug.LogError("WarSystem: settings, civManager, citySystem, citizenManager or worldMap is unassigned; wars are disabled.");
+            return;
+        }
+
+        if (pathSystem == null && GameManager.Instance != null)
+            pathSystem = GameManager.Instance.PathSystem;
+        _hasPathSystem = pathSystem != null;
+        if (!_hasPathSystem)
+            Debug.LogWarning("WarSystem: no PathSystem; land routes can't be confirmed, so kingdoms can't declare war and armies never march.");
+
+        _hasCollapseSystem = collapseSystem != null;
+        if (!_hasCollapseSystem)
+            Debug.LogWarning("WarSystem: no CollapseSystem; a kingdom that loses its last city is left with no land or people, and nothing collapses it.");
+
+        // GameManager generates the world before any system initializes, so the size is final
+        _mapWidth  = worldMap.Width;
+        _mapHeight = worldMap.Height;
+        int tileCount = _mapWidth * _mapHeight;
+        _tileHead    = new int[tileCount];
+        _battleStamp = new int[tileCount];
+        _battleCivs  = new ulong[tileCount];
+        System.Array.Fill(_tileHead, NoSlot);
+        System.Array.Fill(_battleStamp, -1);
+        _nextInTile  = new int[settings.MaxCitizens]; // one entry per citizen slot
+        _occupiedTiles.Clear();
+
+        EnsureCapacity(citySystem.Cities.Count);
+
+        // Unsubscribe first so a second Initialize doesn't register the handlers twice
+        EventBus.Unsubscribe<TickEvent>(OnTick);
+        EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
+        EventBus.Subscribe<TickEvent>(OnTick);
+        EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
+
+        _initialized = true;
+    }
+
+    private void OnDestroy()
+    {
+        EventBus.Unsubscribe<TickEvent>(OnTick);
+        EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
+    }
+
+    private void OnTick(TickEvent e)
+    {
+        _currentTick = e.TickCount;
+
+        // Fighting and sieges run every tick, but only while some war is on. With no wars the
+        // tile lists are stale and must not be read; leftover siege state is tidied instead.
+        if (_wars.Count > 0)       RunBattlePass();
+        else if (_siegeStateDirty) ClearAllSieges();
+
+        if (e.TickCount % OrderReviewInterval != 0) return;
+
+        // Stalemates first: the peace they make recalls armies, so the review below sees the
+        // world after those wars have ended
+        EndStalemates();
+        ReviewArmyOrders();
+    }
+
+    // ── Public API: wars ──────────────────────────────────────────────────────
+
+    public bool AreAtWar(int civA, int civB) => FindWar(civA, civB) >= 0;
+
+    public bool InTruce(int civA, int civB) =>
+        _truceUntil.TryGetValue(PairKey(civA, civB), out int until) && _currentTick < until;
+
+    // Both alive and different, not already at war, no truce, and a land route between them.
+    public bool CanDeclareWar(Civilization a, Civilization b)
+    {
+        if (!_initialized || !IsValidPair(a, b) || AreAtWar(a.Id, b.Id)) return false;
+        if (InTruce(a.Id, b.Id)) return false;
+        return HasLandRoute(a.Id, b.Id);
+    }
+
+    // Starts a war (a is the attacker). `force` (Incite War) skips the truce and land-route
+    // checks but still refuses a dead kingdom, a kingdom against itself, or a war that is
+    // already on. Returns whether a war started.
+    public bool DeclareWar(Civilization a, Civilization b, bool force = false)
+    {
+        if (!_initialized || !IsValidPair(a, b) || AreAtWar(a.Id, b.Id)) return false;
+        if (!force && (InTruce(a.Id, b.Id) || !HasLandRoute(a.Id, b.Id))) return false;
+
+        a.DeclareWar(b.Id);
+        b.DeclareWar(a.Id); // war is always mutual
+        _wars.Add(new War { CivA = a.Id, CivB = b.Id, StartTick = _currentTick, LastProgressTick = _currentTick });
+        _truceUntil.Remove(PairKey(a.Id, b.Id)); // a god may break a truce; drop the stale entry
+
+        EventBus.Publish(new WarDeclaredEvent(a.Id, b.Id));
+        return true;
+    }
+
+    // Ends a war without a winner: clears it on both sides, starts the truce, recalls the
+    // armies marching on each other, and publishes PeaceMadeEvent. Not at war → does nothing.
+    public void MakePeace(Civilization a, Civilization b)
+    {
+        if (!_initialized || a == null || b == null || a.Id == b.Id) return;
+        int index = FindWar(a.Id, b.Id);
+        if (index < 0) return;
+
+        _wars.RemoveAt(index);
+        a.EndWar(b.Id);
+        b.EndWar(a.Id);
+        _truceUntil[PairKey(a.Id, b.Id)] = _currentTick + settings.TruceTicks;
+        RecallArmiesBetween(a.Id, b.Id);
+
+        EventBus.Publish(new PeaceMadeEvent(a.Id, b.Id));
+    }
+
+    // Marks a war as still going somewhere, so it isn't ended as a stalemate. Called by the
+    // siege pass (a meter filling or a contested siege) and when a city is captured.
+    public void NoteProgress(int civA, int civB)
+    {
+        int index = FindWar(civA, civB);
+        if (index >= 0) _wars[index].LastProgressTick = _currentTick;
+    }
+
+    // ── Public API: armies and battles ────────────────────────────────────────
+
+    // The tile the army of homeCityId is ordered to march to (its target city's tile).
+    // Called for every marching soldier on every step, so it is array lookups only.
+    public bool TryGetMarchTile(int homeCityId, out Vector2Int tile)
+    {
+        tile = default;
+        // (uint) turns a negative id into a huge number, so one compare checks both ends
+        if ((uint)homeCityId >= (uint)_armyTarget.Length) return false;
+
+        int target = _armyTarget[homeCityId];
+        if (target == NoTarget) return false;
+
+        // Read live: a capital that relocates takes its army's destination with it, and a
+        // retarget at the next review turns marching soldiers without sending them home first
+        var city = citySystem.Cities[target];
+        if (city.IsDestroyed) return false; // lost since the last review: march home now
+        tile = city.Tile;
+        return true;
+    }
+
+    // The city the army of homeCityId is marching on, or -1. For UI and tests.
+    public int GetArmyTarget(int homeCityId) =>
+        (uint)homeCityId < (uint)_armyTarget.Length ? _armyTarget[homeCityId] : NoTarget;
+
+    // Did soldiers of kingdom civId on this tile have enemies around them in the latest battle
+    // pass? CitizenManager asks before it moves a soldier, so only those actually fighting hold;
+    // an army of another kingdom marching through the same tile keeps walking.
+    // CitizenManager's tick handler runs BEFORE this class's, so during tick N it still sees
+    // _currentTick = N-1 and the stamps of pass N-1 match; anything asking after our handler
+    // sees pass N. Either way the answer is about the latest pass. With no wars the pass doesn't
+    // run but _currentTick keeps advancing, so old stamps stop matching by themselves.
+    public bool IsBattleTile(Vector2Int tile, int civId)
+    {
+        // Before Initialize the size is 0, so this also covers the empty arrays
+        if ((uint)tile.x >= (uint)_mapWidth || (uint)tile.y >= (uint)_mapHeight) return false;
+        int index = tile.y * _mapWidth + tile.x;
+        return _battleStamp[index] == _currentTick && (_battleCivs[index] & CivBit(civId)) != 0;
+    }
+
+    // One bit of a 64-bit mask per kingdom. `& 63` wraps the id into 0–63, so kingdoms whose ids
+    // are 64 apart share a bit. For such a pair this is no worse than the old per-tile stamp:
+    // one may wait while the other fights.
+    private static ulong CivBit(int civId) => 1UL << (civId & 63);
+
+    // ── Collapse ──────────────────────────────────────────────────────────────
+
+    // Nobody stays at war with a dead kingdom, and no army marches on its (destroyed) cities.
+    // No PeaceMadeEvent: the collapse is its own log line.
+    private void OnCivCollapsed(CivCollapsedEvent e)
+    {
+        int dead    = e.CivId;
+        var deadCiv = civManager.GetCiv(dead);
+
+        // Backwards, so RemoveAt doesn't shift the records still to be visited
+        for (int i = _wars.Count - 1; i >= 0; i--)
+        {
+            var war = _wars[i];
+            if (war.CivA != dead && war.CivB != dead) continue;
+
+            int other = war.CivA == dead ? war.CivB : war.CivA;
+            // Civilization is a plain C# class, so `?.` is safe here (not a Unity object)
+            civManager.GetCiv(other)?.EndWar(dead);
+            deadCiv?.EndWar(other);
+            _wars.RemoveAt(i);
+        }
+
+        var cities = citySystem.Cities;
+        int count  = Mathf.Min(cities.Count, _armyTarget.Length);
+        for (int i = 0; i < count; i++)
+        {
+            int target = _armyTarget[i];
+            if (target == NoTarget) continue;
+
+            // The dead kingdom's own armies died with it (CitizenManager freed every citizen),
+            // so there is nobody to recall; just forget the order
+            if (cities[i].CivId == dead)            _armyTarget[i] = NoTarget;
+            else if (cities[target].CivId == dead)  ClearTarget(i);
+        }
+    }
+
+    // ── Battle pass ───────────────────────────────────────────────────────────
+
+    // One tick of fighting and sieges: bucket the soldiers, fight, bury the dead, update every
+    // city's siege, then resolve the captures.
+    private void RunBattlePass()
+    {
+        // A read-only window onto CitizenManager's citizen array: no copy. ReadOnlySpan is a
+        // "ref struct", so it can only live in locals and parameters, never in a field.
+        var slots = citizenManager.Slots;
+
+        EnsureCapacity(citySystem.Cities.Count); // captures below index _armyTarget by city id
+        MarkKingdomsAtWar();
+        BucketSoldiers(slots);
+        FightBattles(slots);
+
+        // Deaths only now that every tile has been fought: killing during the walk would change
+        // the soldiers the remaining tiles count
+        for (int i = 0; i < _victims.Count; i++)
+            citizenManager.KillCitizen(_victims[i]);
+        _victims.Clear();
+
+        // The tile lists still hold the slots of the dead; the siege count skips anyone not Alive.
+        // The span still shows the same array, so it sees the deaths.
+        UpdateSieges(slots);
+        ResolveCaptures();
+    }
+
+    private void MarkKingdomsAtWar()
+    {
+        var civs = civManager.AllCivs;
+        _civCount = civs.Count;
+        if (_civAtWar.Length < _civCount)
+            _civAtWar = new bool[Mathf.Max(16, _civCount * 2)]; // rare: civ ids are never reused
+
+        for (int i = 0; i < _civCount; i++)
+        {
+            var civ = civs[i];
+            _civAtWar[i] = !civ.IsCollapsed && civ.AtWarWith.Count > 0;
+        }
+    }
+
+    // One pass over every citizen: each living soldier of a kingdom at war is pushed onto the
+    // list of the tile he stands on.
+    private void BucketSoldiers(System.ReadOnlySpan<Citizen> slots)
+    {
+        // Empty only the lists filled last pass, not the whole map
+        for (int n = 0; n < _occupiedTiles.Count; n++)
+            _tileHead[_occupiedTiles[n]] = NoSlot;
+        _occupiedTiles.Clear();
+
+        // Only if MaxCitizens changed after Initialize; no need to keep the old contents
+        if (_nextInTile.Length < slots.Length) _nextInTile = new int[slots.Length];
+
+        for (int i = 0; i < slots.Length; i++)
+        {
+            // `ref readonly` reads the citizen where it lies; `var c = slots[i]` would copy all 60 bytes
+            ref readonly Citizen c = ref slots[i];
+            if (!c.Alive || c.Job != CitizenJob.Soldier) continue;
+            if ((uint)c.CivId >= (uint)_civCount || !_civAtWar[c.CivId]) continue;
+            // (uint) on a negative short gives a huge number, so one compare checks both ends
+            if ((uint)c.TileX >= (uint)_mapWidth || (uint)c.TileY >= (uint)_mapHeight) continue;
+
+            int tile = c.TileY * _mapWidth + c.TileX;
+            if (_tileHead[tile] == NoSlot) _occupiedTiles.Add(tile);
+            _nextInTile[i]  = _tileHead[tile]; // push onto the front of this tile's list
+            _tileHead[tile] = i;
+        }
+    }
+
+    // Every soldier with enemies in the 3×3 block around him may die, with chance
+    // BattleLethality × (enemies / friends) ^ BattleOddsExponent (at most 1), lowered by
+    // DefenderAdvantage on his own kingdom's land. Being outnumbered raises the chance and
+    // outnumbering lowers it, so numbers count (how sharply is set by the exponent).
+    private void FightBattles(System.ReadOnlySpan<Citizen> slots)
+    {
+        for (int n = 0; n < _occupiedTiles.Count; n++)
+        {
+            int tile = _occupiedTiles[n];
+            int tx   = tile % _mapWidth;
+            int ty   = tile / _mapWidth;
+
+            TallyBlock(tx, ty, slots);
+            if (_tallyLen < 2) continue; // one kingdom alone in the block: nobody to fight
+
+            // For each kingdom in the block, how many of the soldiers there are its enemies.
+            // A kingdom that is present but not at war with it counts for neither side.
+            bool anyEnemies = false;
+            for (int a = 0; a < _tallyLen; a++)
+            {
+                int enemies = 0;
+                for (int b = 0; b < _tallyLen; b++)
+                    if (b != a && AreAtWar(_tallyCiv[a], _tallyCiv[b])) enemies += _tallyCount[b];
+                _tallyEnemies[a] = enemies;
+
+                // Every soldier of this kingdom in the block faces the same odds, so the chance is
+                // worked out once here rather than per soldier (Mathf.Pow is not free).
+                // friends = _tallyCount[a] is never 0: a kingdom is only in the tally once it has a
+                // soldier in the block, so the divisor is safe. The (float) cast stops integer
+                // division from rounding 3 / 4 down to 0.
+                _tallyChance[a] = enemies > 0
+                    ? Mathf.Clamp01(settings.BattleLethality *
+                                    Mathf.Pow((float)enemies / _tallyCount[a], settings.BattleOddsExponent))
+                    : 0f;
+                if (enemies > 0) anyEnemies = true;
+            }
+            if (!anyEnemies) continue;
+
+            // `?.` and `??` are safe on TileInfo (a plain C# class); -1 = nobody owns the tile
+            int   owner    = worldMap.GetTile(new Vector2Int(tx, ty))?.OwnerCivId ?? -1;
+            ulong fighters = 0; // bit per kingdom whose soldiers on this tile have enemies near
+            for (int s = _tileHead[tile]; s != NoSlot; s = _nextInTile[s])
+            {
+                ref readonly Citizen c = ref slots[s];
+                int k = FindTally(c.CivId);
+                if (k < 0) continue; // can't happen: the block tally includes this tile
+
+                int enemies = _tallyEnemies[k];
+                if (enemies == 0) continue;
+                fighters |= CivBit(c.CivId); // `|=` sets this kingdom's bit, keeping the others
+
+                // Already clamped to 1 per kingdom above. The defender's factor comes after the
+                // clamp, so even a hopelessly outnumbered man holds on a little longer on his own land.
+                float chance = _tallyChance[k];
+                if (c.CivId == owner) chance *= settings.DefenderAdvantage;
+                if (Random.value < chance) _victims.Add(s);
+            }
+
+            // Each occupied tile is visited once per pass, so the mask is simply this pass's
+            if (fighters != 0)
+            {
+                _battleStamp[tile] = _currentTick;
+                _battleCivs[tile]  = fighters;
+            }
+        }
+    }
+
+    // Fills the tally with the soldiers per kingdom in the 3×3 block centred on (cx, cy).
+    private void TallyBlock(int cx, int cy, System.ReadOnlySpan<Citizen> slots)
+    {
+        _tallyLen = 0;
+        int x0 = Mathf.Max(0, cx - 1), x1 = Mathf.Min(_mapWidth  - 1, cx + 1);
+        int y0 = Mathf.Max(0, cy - 1), y1 = Mathf.Min(_mapHeight - 1, cy + 1);
+        for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
+            for (int s = _tileHead[y * _mapWidth + x]; s != NoSlot; s = _nextInTile[s])
+                AddToTally(slots[s].CivId);
+    }
+
+    private void AddToTally(int civId)
+    {
+        int k = FindTally(civId);
+        if (k >= 0)
+        {
+            _tallyCount[k]++;
+            return;
+        }
+
+        if (_tallyLen == _tallyCiv.Length)
+        {
+            // Array.Resize makes a bigger array and copies the old entries across
+            int size = _tallyLen * 2;
+            System.Array.Resize(ref _tallyCiv, size);
+            System.Array.Resize(ref _tallyCount, size);
+            System.Array.Resize(ref _tallyEnemies, size);
+            System.Array.Resize(ref _tallyChance, size);
+        }
+        _tallyCiv[_tallyLen]   = civId;
+        _tallyCount[_tallyLen] = 1;
+        _tallyLen++;
+    }
+
+    private int FindTally(int civId)
+    {
+        for (int k = 0; k < _tallyLen; k++)
+            if (_tallyCiv[k] == civId) return k;
+        return -1;
+    }
+
+    // ── Sieges ────────────────────────────────────────────────────────────────
+
+    // Every living city of a kingdom at war: count attackers around it, check for fighting at its walls, move its
+    // capture meter, rally or stand down its garrison, and queue a capture at 100.
+    private void UpdateSieges(System.ReadOnlySpan<Citizen> slots)
+    {
+        var  cities = citySystem.Cities;
+        bool dirty  = false;
+
+        for (int i = 0; i < cities.Count; i++)
+        {
+            var city = cities[i];
+            if (city.IsDestroyed) continue;
+
+            var owner = civManager.GetCiv(city.CivId);
+            if (owner == null || owner.IsCollapsed || owner.AtWarWith.Count == 0)
+            {
+                ResetSiege(city); // a kingdom at peace is besieged by nobody
+                continue;
+            }
+
+            TallyAttackers(city, owner, slots);
+            int attacker = DominantAttacker(city.CapturingCivId, out int attackers);
+
+            // The walls hold only while the owner is actually fighting at them. Counting every
+            // owner soldier within SiegeRadius used to let a few defenders skirmishing two tiles
+            // away freeze the meter for hundreds of ticks while the main besieging army stood
+            // idle on the other side of the city, never adjacent to them.
+            bool contested = attackers > 0 && FoughtAtWalls(city, owner.Id);
+
+            float progress = city.CaptureProgress;
+            int   capturer = city.CapturingCivId;
+            if (attackers > 0 && !contested)
+            {
+                // Unopposed: the strongest besieger fills the meter. A different kingdom taking
+                // over the siege starts again from nothing.
+                if (capturer != attacker)
+                {
+                    capturer = attacker;
+                    progress = 0f;
+                }
+                progress += settings.CaptureRatePerTick;
+                NoteProgress(owner.Id, attacker);
+                if (progress >= 100f) _captureQueue.Add((city.Id, attacker)); // resolved after this loop
+            }
+            else if (contested)
+            {
+                // Contested: the meter holds, but fighting at the walls is not a stalemate
+                NoteProgress(owner.Id, attacker);
+            }
+            else
+            {
+                progress = Mathf.Max(0f, progress - settings.CaptureDecayPerTick);
+                if (progress <= 0f) capturer = -1;
+            }
+
+            bool underAttack    = attackers > 0;
+            bool wasUnderAttack = city.UnderAttack;
+            citySystem.SetSiegeState(city, progress, capturer, underAttack);
+
+            // After the state is written, so FollowOrder already sees UnderAttack when it runs
+            if (underAttack && !wasUnderAttack)      citizenManager.RallyGarrison(city.Id);
+            else if (!underAttack && wasUnderAttack) citizenManager.StandDownGarrison(city.Id);
+
+            if (progress > 0f || underAttack || capturer != -1) dirty = true;
+        }
+
+        _siegeStateDirty = dirty;
+    }
+
+    // Did the city's own kingdom fight on the city tile or one of its 8 neighbours in this tick's
+    // battle pass? Defenders hold ON the city tile and attackers hold within one tile of it
+    // (CitizenManager), so a garrison that has reached its post always shows up here.
+    private bool FoughtAtWalls(City city, int ownerId)
+    {
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (IsBattleTile(new Vector2Int(city.Tile.x + dx, city.Tile.y + dy), ownerId)) return true;
+        return false;
+    }
+
+    // Leaves the marching soldiers of kingdoms at war with the city's owner that stand within
+    // SiegeRadius of it (a square, clamped to the map) in the tally, per kingdom. Only soldiers
+    // on campaign besiege: an enemy patrol wandering its own land near a border city, or an army
+    // walking home, would otherwise fill the meter and keep the war from ever ending in a
+    // stalemate. Defenders are not counted here; FoughtAtWalls decides whether the walls hold.
+    private void TallyAttackers(City city, Civilization owner, System.ReadOnlySpan<Citizen> slots)
+    {
+        _tallyLen = 0;
+
+        int r  = Mathf.Max(0, settings.SiegeRadius);
+        int x0 = Mathf.Max(0, city.Tile.x - r), x1 = Mathf.Min(_mapWidth  - 1, city.Tile.x + r);
+        int y0 = Mathf.Max(0, city.Tile.y - r), y1 = Mathf.Min(_mapHeight - 1, city.Tile.y + r);
+        for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
+        {
+            for (int s = _tileHead[y * _mapWidth + x]; s != NoSlot; s = _nextInTile[s])
+            {
+                ref readonly Citizen c = ref slots[s];
+                if (!c.Alive) continue; // killed in this tick's battles
+
+                if (c.Order == (byte)ArmyOrder.March && owner.AtWarWith.Contains(c.CivId))
+                    AddToTally(c.CivId);
+            }
+        }
+    }
+
+    // The attacking kingdom with the most soldiers in the tally, or -1 if there are none.
+    // On a tie the kingdom already besieging (`preferred`) keeps the siege.
+    private int DominantAttacker(int preferred, out int attackers)
+    {
+        attackers = 0;
+        int best      = -1;
+        int bestCount = 0;
+        for (int k = 0; k < _tallyLen; k++)
+        {
+            int count = _tallyCount[k];
+            attackers += count;
+            // `>` keeps the first of equals, unless a later equal is the current besieger
+            if (count > bestCount || (count == bestCount && _tallyCiv[k] == preferred))
+            {
+                best      = _tallyCiv[k];
+                bestCount = count;
+            }
+        }
+        return best;
+    }
+
+    // Clears a city's siege state and stands its garrison down. Does nothing if there is none.
+    private void ResetSiege(City city)
+    {
+        if (city.CaptureProgress <= 0f && city.CapturingCivId == -1 && !city.UnderAttack) return;
+
+        bool wasUnderAttack = city.UnderAttack;
+        citySystem.SetSiegeState(city, 0f, -1, false);
+        if (wasUnderAttack) citizenManager.StandDownGarrison(city.Id);
+    }
+
+    // No wars at all: no siege state may survive. Runs once after the last war ends.
+    private void ClearAllSieges()
+    {
+        var cities = citySystem.Cities;
+        for (int i = 0; i < cities.Count; i++)
+            if (!cities[i].IsDestroyed) ResetSiege(cities[i]);
+        _siegeStateDirty = false;
+    }
+
+    // Captures queued by UpdateSieges, handled one at a time after every loop over cities and
+    // citizens has finished, because a capture moves land and people.
+    private void ResolveCaptures()
+    {
+        for (int i = 0; i < _captureQueue.Count; i++)
+        {
+            var (cityId, conquerorId) = _captureQueue[i]; // unpacks the tuple into two locals
+
+            // Re-check everything: an earlier capture this tick may have ended this war, or
+            // destroyed the loser along with its cities
+            var city = citySystem.GetCity(cityId); // null if destroyed
+            if (city == null) continue;
+            var loser     = civManager.GetCiv(city.CivId); // fetched now: CaptureCity changes city.CivId
+            var conqueror = civManager.GetCiv(conquerorId);
+            if (loser == null || loser.IsCollapsed || conqueror == null || conqueror.IsCollapsed) continue;
+            if (!AreAtWar(loser.Id, conqueror.Id)) continue;
+
+            switch (citySystem.CaptureCity(city, conqueror))
+            {
+                case CaptureResult.Captured:
+                    NoteProgress(loser.Id, conqueror.Id);
+                    // The loser's army from this city is recalled. On the way back each soldier
+                    // finds his home city in foreign hands and demobilises (CitizenManager.FollowOrder).
+                    ClearTarget(city.Id);
+                    break;
+
+                case CaptureResult.CapturedLastCity:
+                    // No recall pass needed: AbsorbCitizens cleared the orders of every one of the
+                    // loser's people, and only soldiers of a city's current kingdom are ever sent
+                    // out under its tag (DeployArmy)
+                    _armyTarget[city.Id] = NoTarget;
+                    EventBus.Publish(new WarEndedEvent(conqueror.Id, loser.Id));
+                    // The loser now owns no land and no citizens. Its CivCollapsedEvent removes its
+                    // wars and army orders here (OnCivCollapsed).
+                    if (_hasCollapseSystem) collapseSystem.TriggerCollapse(loser, "conquest");
+                    break;
+
+                // CaptureResult.Failed: nothing changed
+            }
+        }
+        _captureQueue.Clear();
+    }
+
+    // ── Reviews ───────────────────────────────────────────────────────────────
+
+    private void EndStalemates()
+    {
+        // Backwards: MakePeace removes record i (one record per pair), which only shifts the
+        // records already visited
+        for (int i = _wars.Count - 1; i >= 0; i--)
+        {
+            var war = _wars[i];
+            if (_currentTick - war.LastProgressTick < settings.WarStalemateTicks) continue;
+
+            var a = civManager.GetCiv(war.CivA);
+            var b = civManager.GetCiv(war.CivB);
+            if (a != null && b != null) MakePeace(a, b);
+            else _wars.RemoveAt(i); // ids are never reused, so this can't happen; never keep a bad record
+        }
+    }
+
+    private void ReviewArmyOrders()
+    {
+        var cities = citySystem.Cities;
+        EnsureCapacity(cities.Count);
+
+        // One pass over every citizen counts each city's marching soldiers
+        System.Array.Clear(_deployed, 0, _deployed.Length);
+        citizenManager.CountDeployedByCity(_deployed);
+
+        for (int i = 0; i < cities.Count; i++)
+        {
+            var  city      = cities[i];
+            bool hasTarget = _armyTarget[i] != NoTarget;
+            var  civ       = city.IsDestroyed ? null : civManager.GetCiv(city.CivId);
+            bool atWar     = civ != null && !civ.IsCollapsed && civ.AtWarWith.Count > 0;
+
+            // Destroyed city, or a kingdom at peace: no army goes anywhere
+            if (!atWar)
+            {
+                if (hasTarget) ClearTarget(i);
+                continue;
+            }
+
+            if (hasTarget)
+            {
+                // Nobody is marching any more (the army died, or every soldier was demobilised):
+                // the order lapses, so a fresh army can muster at the next review
+                if (_deployed[i] == 0)
+                {
+                    ClearTarget(i);
+                    continue;
+                }
+
+                // The target fell or stopped being an enemy: pick the next one and just overwrite
+                // the order. Marching soldiers read it live, so they turn without going home first.
+                if (!IsValidTarget(city, _armyTarget[i]))
+                {
+                    int next = FindNearestTarget(city);
+                    if (next == NoTarget)
+                    {
+                        ClearTarget(i);
+                        continue;
+                    }
+                    _armyTarget[i] = next;
+                }
+
+                // A city under siege keeps its soldiers at home
+                if (!city.UnderAttack) TryReinforce(city, _deployed[i]);
+                continue;
+            }
+
+            if (city.UnderAttack) continue; // no new campaigns while the enemy is at the gates
+            TryIssueOrder(city);
+        }
+    }
+
+    // Sends a city's army against the nearest enemy city it can reach, once enough soldiers
+    // have been called up. DeployArmy keeps the garrison at home.
+    private void TryIssueOrder(City city)
+    {
+        int soldiers = city.Occupied[(int)CitizenJob.Soldier];
+        if (soldiers < settings.ArmyMinSize) return;
+        if (soldiers < settings.ArmyReadyShare * city.Openings[(int)CitizenJob.Soldier]) return;
+
+        int target = FindNearestTarget(city);
+        if (target == NoTarget) return;
+
+        _armyTarget[city.Id] = target;
+        citizenManager.DeployArmy(city.Id);
+    }
+
+    // A city whose army is already out sends the soldiers it has hired since, once it has at
+    // least ArmyMinSize more at home than its garrison needs.
+    private void TryReinforce(City city, int deployed)
+    {
+        int soldiers = city.Occupied[(int)CitizenJob.Soldier]; // the census counts the army abroad too
+        int atHome   = soldiers - deployed;
+        int garrison = Mathf.CeilToInt(soldiers * settings.ArmyGarrisonShare);
+        if (atHome - garrison >= settings.ArmyMinSize)
+            citizenManager.DeployArmy(city.Id); // marches only those not already under orders
+    }
+
+    // The nearest valid target for a city's army, or NoTarget.
+    private int FindNearestTarget(City home)
+    {
+        var cities  = citySystem.Cities;
+        int best    = NoTarget;
+        int bestSqr = int.MaxValue;
+        for (int j = 0; j < cities.Count; j++)
+        {
+            if (!IsValidTarget(home, j)) continue;
+            int sqr = (cities[j].Tile - home.Tile).sqrMagnitude; // squared distance: no square root needed to compare
+            if (sqr >= bestSqr) continue;
+            bestSqr = sqr;
+            best    = j;
+        }
+        return best;
+    }
+
+    // A target stays worth marching on while it stands, its owner is alive and at war with
+    // the home city's kingdom, and it can be reached on foot from the home city.
+    private bool IsValidTarget(City home, int targetId)
+    {
+        var cities = citySystem.Cities;
+        if ((uint)targetId >= (uint)cities.Count) return false;
+
+        var target = cities[targetId];
+        if (target.IsDestroyed) return false;
+
+        var owner = civManager.GetCiv(target.CivId);
+        if (owner == null || owner.IsCollapsed) return false;
+        if (!AreAtWar(home.CivId, target.CivId)) return false; // also rules out the home kingdom's own cities (a captured one included)
+
+        return _hasPathSystem && pathSystem.SameLandmass(home.Tile, target.Tile);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void ClearTarget(int homeCityId)
+    {
+        if (_armyTarget[homeCityId] == NoTarget) return;
+        _armyTarget[homeCityId] = NoTarget;
+        citizenManager.RecallArmy(homeCityId); // one pass over citizens; only when an order ends
+    }
+
+    // Recalls every army of either kingdom that is marching on the other.
+    private void RecallArmiesBetween(int civA, int civB)
+    {
+        var cities = citySystem.Cities;
+        int count  = Mathf.Min(cities.Count, _armyTarget.Length);
+        for (int i = 0; i < count; i++)
+        {
+            int target = _armyTarget[i];
+            if (target == NoTarget) continue;
+
+            int homeCiv   = cities[i].CivId;
+            int targetCiv = cities[target].CivId;
+            if ((homeCiv == civA && targetCiv == civB) || (homeCiv == civB && targetCiv == civA))
+                ClearTarget(i);
+        }
+    }
+
+    // Some living city of civA and some living city of civB stand on the same landmass, so an
+    // army could walk from one to the other. O(cities²), checked only when a war is considered.
+    private bool HasLandRoute(int civA, int civB)
+    {
+        if (!_hasPathSystem) return false;
+
+        var cities = citySystem.Cities;
+        for (int i = 0; i < cities.Count; i++)
+        {
+            var a = cities[i];
+            if (a.IsDestroyed || a.CivId != civA) continue;
+            for (int j = 0; j < cities.Count; j++)
+            {
+                var b = cities[j];
+                if (b.IsDestroyed || b.CivId != civB) continue;
+                if (pathSystem.SameLandmass(a.Tile, b.Tile)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsValidPair(Civilization a, Civilization b) =>
+        a != null && b != null && a.Id != b.Id && !a.IsCollapsed && !b.IsCollapsed;
+
+    // Index in _wars of the war between two kingdoms (either order), or -1.
+    // Linear scan: there are only ever a handful of wars.
+    private int FindWar(int civA, int civB)
+    {
+        for (int i = 0; i < _wars.Count; i++)
+        {
+            var war = _wars[i];
+            if ((war.CivA == civA && war.CivB == civB) || (war.CivA == civB && war.CivB == civA))
+                return i;
+        }
+        return -1;
+    }
+
+    // One 64-bit key for an unordered pair: the smaller id in the high 32 bits, the larger in
+    // the low 32, so (3, 7) and (7, 3) give the same key.
+    private static long PairKey(int civA, int civB)
+    {
+        int lo = Mathf.Min(civA, civB);
+        int hi = Mathf.Max(civA, civB);
+        return ((long)lo << 32) | (uint)hi; // (uint) stops a negative id from filling the high bits
+    }
+
+    // Grows the per-city arrays to cover every city id. Doubling keeps the (rare) resizes cheap.
+    private void EnsureCapacity(int cityCount)
+    {
+        if (cityCount <= _armyTarget.Length) return;
+
+        int size = Mathf.Max(16, _armyTarget.Length * 2);
+        while (size < cityCount) size *= 2;
+
+        int oldSize = _armyTarget.Length;
+        System.Array.Resize(ref _armyTarget, size); // keeps the existing entries
+        for (int i = oldSize; i < size; i++) _armyTarget[i] = NoTarget;
+        _deployed = new int[size];
+    }
+}

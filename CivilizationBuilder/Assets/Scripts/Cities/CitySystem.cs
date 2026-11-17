@@ -1,8 +1,12 @@
 using System.Collections.Generic;
 using UnityEngine;
 
+// What CitySystem.CaptureCity did. CapturedLastCity tells the caller (WarSystem) that the
+// loser now has no city, land or people left and should be collapsed.
+public enum CaptureResult { Failed, Captured, CapturedLastCity }
+
 // Owns every City: founding, district (tile → city) assignment, per-city loyalty
-// aggregates, and secession. The only class that creates or mutates City instances.
+// aggregates, secession and capture. The only class that creates or mutates City instances.
 //
 // How the pieces fit:
 //   • Founding   — when a kingdom claims a tile far from all its cities, the nearest
@@ -19,6 +23,10 @@ using UnityEngine;
 //                  The least greedy rebel prince is crowned and their city becomes the
 //                  capital; the other princes keep their cities. Disloyal residents join
 //                  the rebels; loyal ones walk back to the old kingdom.
+//   • Conquest   — WarSystem calls CaptureCity when a siege completes: the city and its
+//                  district change hands, its prince is removed, disloyal residents join the
+//                  conqueror. A captured capital's throne moves to the loser's most populous
+//                  remaining city; a kingdom's last city takes all its land and people with it.
 public class CitySystem : MonoBehaviour
 {
     [SerializeField] private GameSettings        settings;
@@ -75,10 +83,14 @@ public class CitySystem : MonoBehaviour
 
     private readonly List<City> _cities = new();
 
-    // True while Secede() is moving tiles to the new civ. CivilizationManager publishes a
-    // CivExpandedEvent per tile during that hand-over; this flag stops OnCivExpanded from
-    // re-districting them (they already belong to the seceding city).
+    // True while Secede() or CaptureCity() is moving tiles to another civ. CivilizationManager
+    // publishes a CivExpandedEvent per tile during that hand-over; this flag stops OnCivExpanded
+    // from re-districting them or founding cities on them (they keep their CityId).
     private bool _secessionInProgress;
+
+    // Scratch lists for CaptureCity, kept as fields so a capture doesn't allocate
+    private readonly List<Vector2Int> _captureTiles  = new();
+    private readonly List<Vector2Int> _keptCityTiles = new();
 
     // Every city ever created, including destroyed ones (check IsDestroyed). City.Id is
     // its index here, so ids stay valid forever.
@@ -114,6 +126,15 @@ public class CitySystem : MonoBehaviour
 
         var city = _cities[info.CityId];
         return !city.IsDestroyed && city.CivId == civId ? city : null;
+    }
+
+    // A city by id, or null if the id is out of range or the city has been destroyed.
+    // Ids are list indices and never reused, so this is a plain index lookup.
+    public City GetCity(int id)
+    {
+        if (id < 0 || id >= _cities.Count) return null;
+        var city = _cities[id];
+        return city.IsDestroyed ? null : city;
     }
 
     public int CountCities(int civId)
@@ -172,9 +193,10 @@ public class CitySystem : MonoBehaviour
 
     private void OnTick(TickEvent e)
     {
-        // A non-capital city whose own tile is no longer held by its kingdom has fallen.
-        // Capitals are exempt: losing a capital to conquest collapses the whole civ, which
-        // OnCivCollapsed handles.
+        // A non-capital city whose own tile is no longer held by its kingdom has fallen
+        // (usually a flood). Capitals are exempt. A captured capital stops being one
+        // (CaptureCity moves the throne first), so a capital only loses its tile to a flood,
+        // and it stays put.
         for (int i = 0; i < _cities.Count; i++) // index loop: DestroyCity doesn't resize the list
         {
             var city = _cities[i];
@@ -438,6 +460,14 @@ public class CitySystem : MonoBehaviour
         // Soldiers are called up first: a fixed share of residents, larger in wartime
         float soldierShare = civ.AtWarWith.Count > 0 ? settings.SoldierShareWar : settings.SoldierSharePeace;
         int   soldiers     = Mathf.RoundToInt(workforce * soldierShare);
+
+        // A city under siege can't call anyone up: the garrison it had when the enemy arrived is
+        // all it gets until the siege lifts. Occupied is this sweep's census here (counting its
+        // army abroad), so this only stops NEW hires. Min, not a straight replacement, so a
+        // shrinking city still lays off down to its normal share.
+        if (city.UnderAttack)
+            soldiers = Mathf.Min(soldiers, city.Occupied[(int)CitizenJob.Soldier]);
+
         city.Capacity[(int)CitizenJob.Soldier] = soldiers;
         city.Openings[(int)CitizenJob.Soldier] = soldiers;
 
@@ -549,9 +579,11 @@ public class CitySystem : MonoBehaviour
             }
 
             bool anyResidents = false;
+            int  cityCount    = 0;
             foreach (var city in _cities)
             {
                 if (city.IsDestroyed || city.CivId != civ.Id) continue;
+                cityCount++;
                 if (city.Population > 0) anyResidents = true;
                 for (int j = 0; j < CitizenJobs.Count; j++)
                 {
@@ -560,8 +592,15 @@ public class CitySystem : MonoBehaviour
                 }
             }
 
-            // No census yet (kingdom founded mid-sweep) → leave its defaults untouched
-            if (!anyResidents) continue;
+            float cityStrength = cityCount * settings.StrengthPerCity;
+
+            // No census yet (kingdom founded mid-sweep) → leave its job defaults untouched, but
+            // still give it the strength of its cities so neighbours don't see a strength of 0
+            if (!anyResidents)
+            {
+                civ.MilitaryStrength = cityStrength;
+                continue;
+            }
 
             for (int j = 0; j < CitizenJobs.Count; j++)
             {
@@ -570,6 +609,10 @@ public class CitySystem : MonoBehaviour
                     ? Mathf.Clamp01((float)_workerTotals[j] / _capacityTotals[j])
                     : 1f;
             }
+
+            // Each soldier counts 1, each living city StrengthPerCity. The soldier head-count
+            // includes armies away on campaign: they report to their home city's census.
+            civ.MilitaryStrength = _workerTotals[(int)CitizenJob.Soldier] + cityStrength;
         }
     }
 
@@ -740,4 +783,146 @@ public class CitySystem : MonoBehaviour
         !city.IsDestroyed && !city.IsCapital && city.CivId == parent.Id &&
         city.UnrestSweeps >= 1 && PrinceWouldRebel(city) &&
         worldMap.GetTile(city.Tile)?.OwnerCivId == parent.Id;
+
+    // ── Conquest ──────────────────────────────────────────────────────────────
+
+    // The one writer of a city's siege state (WarSystem decides the values each tick).
+    public void SetSiegeState(City city, float progress, int capturingCivId, bool underAttack)
+    {
+        if (city == null) return;
+        city.CaptureProgress = Mathf.Clamp(progress, 0f, 100f);
+        city.CapturingCivId  = capturingCivId;
+        city.UnderAttack     = underAttack;
+    }
+
+    // An army takes `city` for `conqueror`. Its district (or, if it was the loser's last city,
+    // all the loser's land) changes hands, its prince is removed, and residents choose sides.
+    // A captured capital's throne moves to the loser's most populous remaining city. Does NOT
+    // collapse the loser: on CapturedLastCity WarSystem does that once this returns.
+    public CaptureResult CaptureCity(City city, Civilization conqueror)
+    {
+        if (city == null || city.IsDestroyed) return CaptureResult.Failed;
+        var loser = civManager.GetCiv(city.CivId);
+        if (loser == null || loser.IsCollapsed) return CaptureResult.Failed;
+        if (conqueror == null || conqueror.IsCollapsed || conqueror.Id == loser.Id) return CaptureResult.Failed;
+
+        bool wasCapital    = city.IsCapital;
+        byte joinerLoyalty = (byte)Mathf.Clamp(settings.ConqueredLoyalty, 0, 100);
+
+        // The loser's other cities that still stand on their own land. One whose tile is already
+        // lost is not counted: OnTick destroys it next tick, so it can't take the throne or keep
+        // the kingdom alive. Strict `>` keeps the earlier (lower id) city on a tie.
+        City heir = null;
+        _keptCityTiles.Clear();
+        foreach (var other in _cities)
+        {
+            if (other == city || other.IsDestroyed || other.CivId != loser.Id) continue;
+            if (worldMap.GetTile(other.Tile)?.OwnerCivId != loser.Id) continue;
+            _keptCityTiles.Add(other.Tile);
+            if (heir == null || other.Population > heir.Population) heir = other;
+        }
+        bool lastCity = heir == null;
+
+        // The land that goes with the city
+        var tiles = _captureTiles;
+        tiles.Clear();
+        if (lastCity)
+        {
+            tiles.AddRange(loser.Territory); // a copy: TransferTiles removes from Territory as it goes
+        }
+        else
+        {
+            foreach (var pos in loser.Territory)
+            {
+                var info = worldMap.GetTile(pos);
+                if (info == null || info.CityId != city.Id) continue;
+                // Never another city's own tile, so every remaining city keeps the ground it stands on
+                if (_keptCityTiles.Contains(pos)) continue;
+                tiles.Add(pos);
+            }
+        }
+
+        // The city's own tile too (a flood can strip it, or its CityId can be stale), so the
+        // city never ends up on land its new kingdom does not own. A tile some third kingdom
+        // has since claimed is left alone.
+        var cityTile = worldMap.GetTile(city.Tile);
+        if (cityTile != null && !tiles.Contains(city.Tile) &&
+            (cityTile.OwnerCivId == loser.Id || cityTile.OwnerCivId == -1))
+            tiles.Add(city.Tile);
+
+        // Throne first, so loyal residents walking home head for the NEW capital
+        if (wasCapital && !lastCity) MoveThrone(loser, city, heir);
+
+        HandOver(city, loser, conqueror, tiles);
+
+        if (lastCity)
+        {
+            // The fallen kingdom's whole realm is now administered by the city that was its last
+            foreach (var pos in tiles)
+            {
+                var info = worldMap.GetTile(pos);
+                if (info != null) info.CityId = city.Id;
+            }
+            citizenManager.AbsorbCitizens(loser, conqueror, joinerLoyalty);
+        }
+        else
+        {
+            // Before DefectCitizens, which finds the residents by this city's CityId
+            if (cityTile != null && cityTile.OwnerCivId == conqueror.Id) cityTile.CityId = city.Id;
+
+            // Loyal residents stay the loser's citizens on foreign soil and walk home. No
+            // minimum following is forced: a conqueror needs no new kingdom populated.
+            citizenManager.DefectCitizens(loser, conqueror, DefectionThreshold, joinerLoyalty,
+                                          forceMinimum: false, onlyCityId: city.Id);
+        }
+
+        city.LoyaltyTarget = ComputeLoyaltyTarget(city, conqueror);
+        city.Loyalty       = settings.ConqueredLoyalty;
+
+        EventBus.Publish(new CityCapturedEvent(loser.Id, conqueror.Id, city.Name, wasCapital));
+        return lastCity ? CaptureResult.CapturedLastCity : CaptureResult.Captured;
+    }
+
+    // A captured capital's throne moves to `heir`. The king is a person, not a place: he stays
+    // king and now rules from the heir city.
+    private void MoveThrone(Civilization loser, City fallen, City heir)
+    {
+        fallen.IsCapital = false;
+        heir.IsCapital   = true;
+
+        // The king governs a capital himself, so its prince steps down. A prince's death
+        // triggers no succession.
+        if (heir.Governor != null) citizenManager.KillNotable(heir.Governor);
+        heir.Governor     = null;
+        heir.UnrestSweeps = 0;
+
+        loser.MoveCapital(heir.Tile);
+    }
+
+    // The hand-over shared by both capture paths: land, owner, prince and siege state.
+    private void HandOver(City city, Civilization loser, Civilization conqueror, List<Vector2Int> tiles)
+    {
+        // Same guard as Secede: the tiles keep their CityId instead of being re-districted.
+        // try/finally clears the flag even if something throws.
+        _secessionInProgress = true;
+        try
+        {
+            civManager.TransferTiles(loser, conqueror, tiles);
+        }
+        finally
+        {
+            _secessionInProgress = false;
+        }
+
+        city.CivId     = conqueror.Id;
+        city.IsCapital = false;
+
+        // The old prince is removed. The conqueror's next sweep appoints a new one: the
+        // dead-prince check in CompleteLoyaltySweep also fires for a null Governor.
+        if (city.Governor != null) citizenManager.KillNotable(city.Governor);
+        city.Governor           = null;
+        city.UnrestSweeps       = 0;
+        city.NewAllegianceBonus = 0f;
+        SetSiegeState(city, 0f, -1, false);
+    }
 }

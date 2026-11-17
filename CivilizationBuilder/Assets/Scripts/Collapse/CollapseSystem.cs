@@ -2,9 +2,10 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // Evaluates each active civ every tick. Only two things fully destroy a civ:
-// extinction (zero citizens — checked here) and conquest (capital captured —
-// CivAI calls TriggerCollapse directly). Corruption never collapses a civ; it erodes
-// citizen loyalty, and disloyal cities secede under their princes (see CitySystem).
+// extinction (zero citizens — checked here) and conquest (its last city captured —
+// WarSystem calls TriggerCollapse after CitySystem.CaptureCity has handed over its land and
+// people). Corruption never collapses a civ; it erodes citizen loyalty, and disloyal cities
+// secede under their princes (see CitySystem).
 public class CollapseSystem : MonoBehaviour
 {
     [SerializeField] private GameSettings settings;
@@ -44,7 +45,8 @@ public class CollapseSystem : MonoBehaviour
 
     // ── Collapse execution ────────────────────────────────────────────────────
 
-    // Public so Phase 7 (war conquest) and Phase 8 (corruption) can trigger collapse directly.
+    // Public so WarSystem can end a conquered kingdom (reason "conquest"). After a conquest the
+    // civ already owns no tiles and no citizens, so the tile loop below has nothing to do.
     public void TriggerCollapse(Civilization civ, string reason)
     {
         // Revert all owned tiles to unclaimed and mark as ruins before clearing Territory

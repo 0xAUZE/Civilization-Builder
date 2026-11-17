@@ -8,10 +8,16 @@ public class CivilizationManager : MonoBehaviour
 {
     [SerializeField] private GameSettings      settings;
     [SerializeField] private WorldMap          worldMap;
-    [SerializeField] private CollapseSystem    collapseSystem;
     [SerializeField] private CitizenManager    citizenManager;
+    [SerializeField] private WarSystem         warSystem; // optional: borrowed from GameManager if empty
 
     private readonly List<Civilization> _civs = new();
+
+    // Looked up on the first tick, not in Initialize: GameManager initializes this system
+    // before WarSystem, and the lookup only needs the component to exist. Cached as bools so
+    // Unity's overloaded null check isn't repeated every tick.
+    private bool _warSystemResolved;
+    private bool _hasWarSystem;
 
     // 12 distinct civ colors; index wraps for any civs beyond this count (including rebellions)
     private static readonly Color[] CivColors =
@@ -115,6 +121,24 @@ public class CivilizationManager : MonoBehaviour
         return newCiv;
     }
 
+    // Hands tiles from one kingdom to another without creating or destroying a civ: a city
+    // captured in war takes its district with it. Called only by CitySystem.CaptureCity.
+    // Same per-tile steps as SpawnSecessionCiv. A tile `from` doesn't hold (a captured city's
+    // own tile, lost earlier to a flood) is simply claimed: HashSet.Remove of a missing item
+    // does nothing.
+    public void TransferTiles(Civilization from, Civilization to, List<Vector2Int> tiles)
+    {
+        if (from == null || to == null || tiles == null) return;
+
+        foreach (var pos in tiles)
+        {
+            from.LoseTile(pos);
+            worldMap.SetOwner(pos, to.Id);
+            to.ClaimTile(pos);
+            EventBus.Publish(new CivExpandedEvent(to.Id, pos)); // WorldRenderer re-paints each tile
+        }
+    }
+
     private void OnDestroy()
     {
         EventBus.Unsubscribe<TickEvent>(OnTick);
@@ -125,8 +149,22 @@ public class CivilizationManager : MonoBehaviour
     private void OnTick(TickEvent e)
     {
         if (_civs.Count == 0) return;
+        if (!_warSystemResolved) ResolveWarSystem();
+
         var civ = _civs[e.TickCount % _civs.Count];
-        if (!civ.IsCollapsed) civ.AI.Tick(e.TickCount, worldMap, this, collapseSystem, settings, citizenManager);
+        // Pass a real null when there is no WarSystem, so CivAI's check is unambiguous
+        if (!civ.IsCollapsed)
+            civ.AI.Tick(e.TickCount, worldMap, this, _hasWarSystem ? warSystem : null, settings, citizenManager);
+    }
+
+    private void ResolveWarSystem()
+    {
+        _warSystemResolved = true;
+        if (warSystem == null && GameManager.Instance != null)
+            warSystem = GameManager.Instance.WarSystem;
+        _hasWarSystem = warSystem != null;
+        if (!_hasWarSystem)
+            Debug.LogWarning("CivilizationManager: no WarSystem found; kingdoms will never declare war.");
     }
 
     public void Initialize()

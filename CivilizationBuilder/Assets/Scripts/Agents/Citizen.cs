@@ -22,6 +22,14 @@ public struct Citizen
     public float GoalX;                // where Pos is heading: a spot inside TileX/TileY
     public float GoalY;
     public byte  StepTicks;            // ticks left until Pos reaches Goal; 0 = standing still
+    // Order and ArmyCity sit here on purpose. StepTicks is byte 36, and the next float
+    // (TraitAggression) must start on a multiple of 4 (byte 40), so the runtime used to leave
+    // bytes 37–39 empty as padding. A byte (37) plus a ushort (38–39; a ushort needs an even
+    // address) fill that gap exactly, so the struct stays 60 bytes and 10,000 citizens cost
+    // no extra memory. Declared anywhere else they would add padding to every citizen.
+    public byte   Order;               // cast to ArmyOrder; None for everyone not under orders
+    public ushort ArmyCity;            // soldier's home city as City.Id + 1, so a zeroed struct
+                                       //   means "no army" without needing a -1 sentinel
     public float TraitAggression;      // [0,1] — influences state decisions and AI hooks
     public float TraitFaith;           // [0,1] — influences conversion events (Step C)
     public float TraitIndustriousness; // [0,1] — influences working/idle ratio
@@ -31,6 +39,16 @@ public struct Citizen
     public short WorkY;                //   (soldiers patrol freely, the unemployed wander)
     public byte  State;                // cast to AgentState
     public bool  Alive;
+}
+
+// What an army has told a soldier to do. Stored in Citizen.Order as a byte (`: byte` keeps the
+// enum one byte wide, like CitizenJob).
+public enum ArmyOrder : byte
+{
+    None   = 0, // ordinary life: garrison, wander, commute
+    March  = 1, // walking to the enemy city WarSystem picked for their home city's army
+    Return = 2, // walking back into their home city's district
+    Defend = 3, // walking to their home city's tile and holding on it while the city is under attack
 }
 
 public enum AgentState : byte

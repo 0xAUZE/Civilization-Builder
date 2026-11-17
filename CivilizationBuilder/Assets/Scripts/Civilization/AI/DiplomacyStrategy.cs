@@ -12,11 +12,13 @@ public static class DiplomacyStrategy
 
     // Returns the weakest bordering civ worth attacking, or null if conditions aren't met.
     // Only considers land-bordering civs — island separation makes war pointless anyway.
+    // warSystem vetoes any neighbour it won't allow a war with (truce, no land route, …).
     public static Civilization EvaluateWarDeclaration(
         Civilization aggressor,
         IReadOnlyList<Civilization> allCivs,
         WorldMap worldMap,
-        float warRatio)
+        float warRatio,
+        WarSystem warSystem)
     {
         // Don't open a second front — fight one war at a time
         if (aggressor.AtWarWith.Count > 0) return null;
@@ -30,6 +32,7 @@ public static class DiplomacyStrategy
         {
             var neighbor = allCivs.FirstOrDefault(c => c.Id == id);
             if (neighbor == null || neighbor.IsCollapsed) continue;
+            if (!warSystem.CanDeclareWar(aggressor, neighbor)) continue;
 
             float ratio = aggressor.MilitaryStrength / Mathf.Max(1f, neighbor.MilitaryStrength);
             if (ratio > bestRatio)
@@ -39,25 +42,6 @@ public static class DiplomacyStrategy
             }
         }
         return best;
-    }
-
-    // Returns a random enemy tile adjacent to the attacker's territory.
-    // Random selection means attacks probe different parts of the border each tick.
-    public static Vector2Int? PickAttackTarget(Civilization attacker, Civilization defender,
-                                               WorldMap worldMap)
-    {
-        var targets = new List<Vector2Int>();
-
-        foreach (var pos in attacker.Territory)
-        foreach (var dir in Cardinals)
-        {
-            var n = pos + dir;
-            if (worldMap.GetTile(n)?.OwnerCivId == defender.Id)
-                targets.Add(n);
-        }
-
-        if (targets.Count == 0) return null;
-        return targets[Random.Range(0, targets.Count)];
     }
 
     // Returns all civ IDs whose territory directly borders the given civ's territory.

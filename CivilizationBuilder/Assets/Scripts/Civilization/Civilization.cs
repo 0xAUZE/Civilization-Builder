@@ -34,6 +34,7 @@ public class Civilization
     // Level (0–100) Corruption drifts toward each tick (ResourceSystem). Set by CitizenManager
     // from the current ruler's greed whenever a new ruler is crowned.
     public float CorruptionTarget { get; set; }
+    // Soldiers + StrengthPerCity × living cities. Written by CitySystem once per loyalty sweep.
     public float MilitaryStrength { get; set; } = 0f;
 
     // Written by ResourceSystem each tick — used by CitizenManager, CitySystem and UI
@@ -83,7 +84,8 @@ public class Civilization
     public void ClaimTile(Vector2Int pos)  => Territory.Add(pos);
     public void LoseTile(Vector2Int pos)   => Territory.Remove(pos);
 
-    // Only CivilizationManager.RelocateCiv calls this — when a mountain kingdom moves to lower ground
+    // Called by CivilizationManager.RelocateCiv (a mountain kingdom moves to lower ground) and
+    // CitySystem.CaptureCity (a captured capital's throne moves to another city)
     public void MoveCapital(Vector2Int newCapital) => Capital = newCapital;
 
     public void Collapse()

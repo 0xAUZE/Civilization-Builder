@@ -14,7 +14,8 @@ public class City
     public Vector2Int Tile { get; internal set; } // only changes when the kingdom relocates (CitySystem.OnCivRelocated)
 
     // `internal set` = writable only from this assembly's code; by convention only
-    // CitySystem writes these. A city changes CivId when it secedes with its prince.
+    // CitySystem writes these. A city changes CivId when it secedes with its prince or is
+    // captured in war, and IsCapital when a captured capital's throne moves to another city.
     public int  CivId       { get; internal set; }
     public bool IsCapital   { get; internal set; }
     public bool IsDestroyed { get; internal set; }
@@ -33,6 +34,16 @@ public class City
     // LoyaltyTarget, and faded each sweep by CitySystem, so a young rebel kingdom isn't torn
     // apart by its own ambitious princes straight away. 0 for every other city.
     public float NewAllegianceBonus { get; internal set; }
+
+    // ── Siege (WarSystem drives it; written only through CitySystem.SetSiegeState / CaptureCity) ──
+    // 0–100: how far the besieging kingdom has got. Rises while marching enemy soldiers stand near the
+    // city with no defender among them, decays once they leave; at 100 the city is captured.
+    public float CaptureProgress { get; internal set; }
+    // The kingdom filling CaptureProgress; -1 = nobody
+    public int   CapturingCivId  { get; internal set; } = -1;
+    // Marching enemy soldiers are within SiegeRadius of the city: its garrison walks to the
+    // city tile and holds on it
+    public bool  UnderAttack     { get; internal set; }
 
     // ── Job board ─────────────────────────────────────────────────────────────
     // All arrays are indexed by (int)CitizenJob. CitySystem refreshes them each sweep.

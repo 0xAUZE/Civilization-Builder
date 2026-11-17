@@ -61,6 +61,15 @@ public readonly struct WarEndedEvent
     public WarEndedEvent(int winner, int loser) { WinnerCivId = winner; LoserCivId = loser; }
 }
 
+// Published by WarSystem.MakePeace when a war ends without a winner (stalemate or Broker
+// Peace). WarEndedEvent is kept for a war that is won.
+public readonly struct PeaceMadeEvent
+{
+    public readonly int CivAId;
+    public readonly int CivBId;
+    public PeaceMadeEvent(int civAId, int civBId) { CivAId = civAId; CivBId = civBId; }
+}
+
 public readonly struct CivCollapsedEvent
 {
     public readonly int CivId;
@@ -144,6 +153,20 @@ public readonly struct CityLostEvent
     public readonly int    CivId;
     public readonly string CityName;
     public CityLostEvent(int civId, string cityName) { CivId = civId; CityName = cityName; }
+}
+
+// Published by CitySystem.CaptureCity when an army takes a city. If it was the loser's last
+// city, WarSystem then publishes WarEndedEvent and collapses the loser ("conquest").
+public readonly struct CityCapturedEvent
+{
+    public readonly int    LoserCivId;
+    public readonly int    ConquerorCivId;
+    public readonly string CityName;
+    public readonly bool   WasCapital;
+    public CityCapturedEvent(int loserCivId, int conquerorCivId, string cityName, bool wasCapital)
+    {
+        LoserCivId = loserCivId; ConquerorCivId = conquerorCivId; CityName = cityName; WasCapital = wasCapital;
+    }
 }
 
 // ── Resource simulation ──────────────────────────────────────────────────────

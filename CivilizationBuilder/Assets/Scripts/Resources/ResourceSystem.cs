@@ -63,10 +63,6 @@ public class ResourceSystem : MonoBehaviour
         float upkeep  = civ.Population * settings.FoodPerCitizen;
         float netFood = food - upkeep;
 
-        // Military strength: land held plus the soldiers under arms — war checks always see fresh values
-        civ.MilitaryStrength = civ.Territory.Count
-                             + civ.JobCounts[(int)CitizenJob.Soldier] * settings.StrengthPerSoldier;
-
         // Cache per-tick income so UI and god powers can read without recalculating
         civ.FoodProduction   = food;
         civ.FoodUpkeep       = upkeep;

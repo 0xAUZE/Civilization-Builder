@@ -17,6 +17,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private GodPowerSystem  godPowerSystem;
     [SerializeField] private CitizenManager  citizenManager;
     [SerializeField] private PathSystem      pathSystem;
+    [SerializeField] private WarSystem       warSystem;
 
     private void Awake()
     {
@@ -48,6 +49,14 @@ public class GameManager : MonoBehaviour
 
         civManager.Initialize();
         citizenManager.Initialize(); // must run after civManager so civs exist to seed
+
+        // After CitizenManager, so each tick its handler (movement + the sweep's census) runs
+        // before WarSystem reviews army orders with that tick's figures
+        if (warSystem != null)
+            warSystem.Initialize();
+        else
+            Debug.LogError("GameManager: the WarSystem slot is unassigned. Add a WarSystem component to WorldSystem and assign it here; kingdoms cannot go to war without it.");
+
         resourceSystem.Initialize();
         eraSystem.Initialize();
         collapseSystem.Initialize();
@@ -65,4 +74,6 @@ public class GameManager : MonoBehaviour
 
     public TickSystem TickSystem => tickSystem;
     public PathSystem PathSystem => pathSystem;
+    public WarSystem  WarSystem  => warSystem;
+    public CollapseSystem CollapseSystem => collapseSystem;
 }
