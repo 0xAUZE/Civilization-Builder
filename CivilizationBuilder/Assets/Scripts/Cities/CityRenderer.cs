@@ -8,25 +8,55 @@ using UnityEngine;
 // so one small SpriteRenderer GameObject per city is the simplest thing that works.
 // Markers are synced by polling in LateUpdate rather than by events: with so few cities
 // the loop is trivial, and polling can never miss a founding, secession, or loss.
+//
+// War cues: a city whose UnderAttack flag is set pulses red, and a city with capture
+// progress shows a thin bar underneath, filled in the besieging kingdom's colour. A bar is
+// created the first time its city is besieged, then just hidden and shown after that.
 public class CityRenderer : MonoBehaviour
 {
     [SerializeField] private CitySystem citySystem;
 
+    [Tooltip("Colours the siege bar in the attacker's colour. Found automatically if left empty.")]
+    [SerializeField] private CivilizationManager civManager;
+
     [Tooltip("Draw order among the map layers: terrain 0, territory 1, hover 2, citizens 3")]
     [SerializeField] private int sortingOrder = 4; // above the citizen dots — underneath, crowds hid the marker completely
 
-    private static readonly Color CapitalColor = new(1f, 0.85f, 0.2f); // gold
-    private static readonly Color CityColor    = Color.white;
+    private static readonly Color CapitalColor    = new(1f, 0.85f, 0.2f);    // gold
+    private static readonly Color CityColor       = Color.white;
+    private static readonly Color AttackColor     = new(0.9f, 0.1f, 0.1f);   // red the marker pulses toward
+    private static readonly Color BarBackColor    = new(0f, 0f, 0f, 0.8f);   // dark track behind the fill
+    private static readonly Color NoCapturerColor = new(0.6f, 0.6f, 0.6f);   // progress decaying with nobody filling it
 
-    private const float MarkerSize = 0.9f; // tiles
+    private const float MarkerSize    = 0.9f;  // tiles
+    private const float BarWidth      = 1.0f;  // tiles
+    private const float BarHeight     = 0.14f; // tiles
+    private const float BarGap        = 0.06f; // space between marker bottom and bar top
+    private const float PulseSpeed    = 6f;    // radians per second, so roughly one pulse a second
+    private const float PulseStrength = 0.75f; // 0 = no tint, 1 = fully red at the peak
 
-    // City.Id → its marker
-    private readonly Dictionary<int, SpriteRenderer> _markers = new();
+    // Everything drawn for one city. A class (not a struct) so the dictionary hands back a
+    // reference and edits to its fields stick without writing it back.
+    private sealed class CityView
+    {
+        public SpriteRenderer Marker;
+        public GameObject     Bar;             // null until the city is first besieged
+        public SpriteRenderer BarFillRenderer; // tinted with the capturing kingdom's colour
+        public Transform      BarFill;         // X scale = capture progress
+    }
+
+    // City.Id → what's drawn for it
+    private readonly Dictionary<int, CityView> _views = new();
     private Sprite _markerSprite;
+    private Sprite _barSprite;
 
     private void Awake()
     {
         _markerSprite = BuildMarkerSprite();
+        _barSprite    = BuildBarSprite();
+
+        // Fallback so the scene works without wiring; runs once, never per frame
+        if (civManager == null) civManager = FindAnyObjectByType<CivilizationManager>();
     }
 
     private void OnDestroy()
@@ -37,6 +67,11 @@ public class CityRenderer : MonoBehaviour
             Destroy(_markerSprite.texture);
             Destroy(_markerSprite);
         }
+        if (_barSprite != null)
+        {
+            Destroy(_barSprite.texture);
+            Destroy(_barSprite);
+        }
     }
 
     private void LateUpdate()
@@ -44,33 +79,67 @@ public class CityRenderer : MonoBehaviour
         var cities = citySystem.Cities;
         for (int i = 0; i < cities.Count; i++)
         {
-            var  city      = cities[i];
-            bool hasMarker = _markers.TryGetValue(city.Id, out var marker);
+            var  city    = cities[i];
+            bool hasView = _views.TryGetValue(city.Id, out var view);
 
             if (city.IsDestroyed)
             {
-                if (hasMarker)
+                if (hasView)
                 {
-                    Destroy(marker.gameObject);
-                    _markers.Remove(city.Id);
+                    // The siege bar is a child of the marker, so this destroys it too
+                    Destroy(view.Marker.gameObject);
+                    _views.Remove(city.Id);
                 }
                 continue;
             }
 
-            if (!hasMarker)
+            if (!hasView)
             {
-                marker = CreateMarker(city);
-                _markers[city.Id] = marker;
+                view = CreateView(city);
+                _views[city.Id] = view;
             }
 
             // Re-applied every frame: a city turns gold the moment it secedes and becomes a capital
-            marker.color = city.IsCapital ? CapitalColor : CityColor;
+            Color color = city.IsCapital ? CapitalColor : CityColor;
+            if (city.UnderAttack)
+            {
+                // Sin swings −1…1; remap to 0…1. Plain float math on the clock, so nothing allocates.
+                // unscaledTime keeps the pulse going while the game is paused.
+                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * PulseSpeed);
+                color = Color.Lerp(color, AttackColor, pulse * PulseStrength);
+            }
+            view.Marker.color = color;
+
             // Also re-applied every frame: a capital moves when its kingdom relocates
-            marker.transform.position = new Vector3(city.Tile.x + 0.5f, city.Tile.y + 0.5f, 0f);
+            view.Marker.transform.position = new Vector3(city.Tile.x + 0.5f, city.Tile.y + 0.5f, 0f);
+
+            UpdateSiegeBar(view, city);
         }
     }
 
-    private SpriteRenderer CreateMarker(City city)
+    private void UpdateSiegeBar(CityView view, City city)
+    {
+        float progress = city.CaptureProgress; // 0–100, clamped by CitySystem
+
+        if (progress <= 0f)
+        {
+            // Peacetime path for every city: one compare, and SetActive only when it actually changes
+            if (view.Bar != null && view.Bar.activeSelf) view.Bar.SetActive(false);
+            return;
+        }
+
+        if (view.Bar == null)          CreateBar(view); // first siege of this city: build once
+        else if (!view.Bar.activeSelf) view.Bar.SetActive(true);
+
+        // The fill sprite's pivot is its left edge, so scaling X grows it left to right
+        view.BarFill.localScale = new Vector3(BarWidth * (progress / 100f), BarHeight, 1f);
+
+        // GetCiv returns null for -1 (progress decaying with no capturer); the fill turns grey then
+        var capturer = civManager != null ? civManager.GetCiv(city.CapturingCivId) : null;
+        view.BarFillRenderer.color = capturer != null ? capturer.Color : NoCapturerColor;
+    }
+
+    private CityView CreateView(City city)
     {
         var go = new GameObject($"City_{city.Name}");
         go.transform.SetParent(transform, false);
@@ -80,6 +149,35 @@ public class CityRenderer : MonoBehaviour
         var sr          = go.AddComponent<SpriteRenderer>();
         sr.sprite       = _markerSprite;
         sr.sortingOrder = sortingOrder;
+        return new CityView { Marker = sr }; // the bar is added later, only if the city is ever besieged
+    }
+
+    private void CreateBar(CityView view)
+    {
+        var bar = new GameObject("SiegeBar");
+        bar.transform.SetParent(view.Marker.transform, false); // child of the marker: moves and dies with it
+        // The bar's origin is its left edge (see BuildBarSprite), so shift left by half its width to centre it,
+        // and down below the marker's bottom edge
+        bar.transform.localPosition = new Vector3(-BarWidth * 0.5f, -(MarkerSize * 0.5f + BarGap + BarHeight * 0.5f), 0f);
+
+        // Above citizens (3) and every city marker (4), so a crowd or a neighbouring marker never hides it
+        var back = CreateBarPart(bar.transform, "Back", BarBackColor, sortingOrder + 1);
+        back.transform.localScale = new Vector3(BarWidth, BarHeight, 1f);
+
+        view.BarFillRenderer = CreateBarPart(bar.transform, "Fill", Color.white, sortingOrder + 2);
+        view.BarFill         = view.BarFillRenderer.transform;
+        view.Bar             = bar;
+    }
+
+    private SpriteRenderer CreateBarPart(Transform parent, string name, Color color, int order)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false); // false = keep local position (0,0,0) relative to the bar
+
+        var sr          = go.AddComponent<SpriteRenderer>();
+        sr.sprite       = _barSprite;
+        sr.color        = color;
+        sr.sortingOrder = order;
         return sr;
     }
 
@@ -106,5 +204,21 @@ public class CityRenderer : MonoBehaviour
 
         // pixelsPerUnit = texture size / desired world size, so the sprite is MarkerSize tiles wide
         return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size / MarkerSize);
+    }
+
+    // A single white pixel, 1 world unit square, pivoted on its LEFT edge (pivot x = 0).
+    // Each bar part sets its size via localScale, and the left pivot makes the fill grow left to right.
+    private static Sprite BuildBarSprite()
+    {
+        var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point,
+            wrapMode   = TextureWrapMode.Clamp,
+        };
+        tex.SetPixel(0, 0, Color.white);
+        tex.Apply();
+
+        // pixelsPerUnit = 1, so the 1-pixel sprite is exactly 1 world unit wide before scaling
+        return Sprite.Create(tex, new Rect(0, 0, 1, 1), new Vector2(0f, 0.5f), 1f);
     }
 }

@@ -163,7 +163,14 @@ Canvas
   - **Stage 1 regression after the wars:** 7,374 citizens, none off their own land, no army orders left at peace, commuters all arrived or changed job, clean console.
   - **Still open for 2C/2D:** every war so far ended in total conquest — once one side is ahead it snowballs (captured people and land switch sides). **User decision (2026-11-17): add a peace offer by the losing side, as part of Phase 2D.** The population drop when an army musters (famine from 25% soldiers) is still unexamined.
   - **Test method that works:** pause the TickSystem (`SetSpeed(0)`) and publish `TickEvent`s in a loop from `execute_code` (bump `TickSystem._tickCount` by reflection). Hundreds of ticks run in well under a second and nothing happens between polls. The MCP compiler is C# 6 (no `out var`, no tuples).
-- **Committed 2026-11-17:** Phase 2A, 2B and the stalled-siege fix. **Next: Phase 2C (events, Civ panel, map visuals), then 2D (balance run, losing-side peace offer, docs).**
+- **Committed 2026-11-17:** Phase 2A, 2B and the stalled-siege fix.
+- **Phase 2C done and committed 2026-11-17.** Built in team mode: three agents in parallel (Sonnet on events/log and on the Civ panel, Opus on map visuals), each owning separate files, all reviewed by the main session.
+  - Events: `SiegeBegunEvent` (WarSystem; at most one per city per 200 ticks) and `CapitalMovedEvent` (CitySystem.MoveThrone). Log: "besieged by", "moves its throne to", "X conquers Y" (WarEndedEvent is only published for a won war), and the city-lost line now reads "{city} of {civ} is destroyed" (CityLostEvent's CivId is the loser; only floods publish it).
+  - Civ panel: enemy names, "Army: N soldiers (M on campaign)" (M counts March only), and per city "army out N" plus "BESIEGED by X 40%" or "siege lifting 30%".
+  - Map: soldiers on March/Return are drawn 1.5× larger in a deeper civ colour, and Defend soldiers get the deeper colour at normal size. City markers pulse red while UnderAttack and show a capture bar in the besieger's colour.
+  - Tested in Play mode: siege, capture, conquest, throne-move log lines, the panel text and an active siege bar were all verified; console clean. Test note: `CivilizationManager.SpawnNewCiv` alone gives a kingdom with no citizens and no king. Test scripts must seed one (as placement does) or use `CitySystem.ForceSecession` to make rivals.
+  - Seen, not fixed: two cities named "Porthaven" in one kingdom (city names can repeat).
+- **Next: Phase 2D (balance run, losing-side peace offer, docs).**
 - **Workflow agreed with the user:** Sonnet sub-agent for lookups; Opus sub-agent proposes code read-only and hands it back; the main session reviews every line, sends errors back to Opus, applies what passes, then compiles and tests in Play mode and stops Play mode when done.
 
 ---

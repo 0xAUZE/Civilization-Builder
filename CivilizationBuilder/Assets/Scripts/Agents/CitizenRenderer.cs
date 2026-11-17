@@ -33,7 +33,11 @@ public class CitizenRenderer : MonoBehaviour
     private int[]     _triangles; // identical for every quad — filled once
 
     // Dot color per civ id (index = civ id), computed once per civ
-    private readonly List<Color32> _civDotColors = new();
+    private readonly List<Color32> _civDotColors     = new(); // civilians: civ color brightened toward white
+    private readonly List<Color32> _civSoldierColors = new(); // soldiers under any army order: deeper civ color
+
+    // Soldiers marching out or returning home draw this much larger than everyone else
+    private const float CampaignDotScale = 1.5f;
 
     private int _lastQuadCount = -1;
 
@@ -96,7 +100,8 @@ public class CitizenRenderer : MonoBehaviour
         ReadOnlySpan<Citizen> slots = citizenManager.Slots;
 
         float t    = GameManager.Instance.TickSystem.TickProgress; // 0 → 1 through the tick
-        float half = settings.CitizenDotSize * 0.5f;
+        float half         = settings.CitizenDotSize * 0.5f;
+        float halfCampaign = half * CampaignDotScale; // computed once per frame, not per citizen
 
         int quads = 0;
         for (int i = 0; i < slots.Length; i++)
@@ -108,13 +113,19 @@ public class CitizenRenderer : MonoBehaviour
             float x = Mathf.Lerp(c.PrevX, c.PosX, t);
             float y = Mathf.Lerp(c.PrevY, c.PosY, t);
 
-            int v = quads * 4;
-            _vertices[v]     = new Vector3(x - half, y - half, 0f);
-            _vertices[v + 1] = new Vector3(x - half, y + half, 0f);
-            _vertices[v + 2] = new Vector3(x + half, y + half, 0f);
-            _vertices[v + 3] = new Vector3(x + half, y - half, 0f);
+            // Order is stored as a byte; casting back to the enum is free (same bits)
+            var  order      = (ArmyOrder)c.Order;
+            bool onCampaign = order == ArmyOrder.March || order == ArmyOrder.Return;
+            float h = onCampaign ? halfCampaign : half; // marching/returning armies draw larger
 
-            Color32 color = GetDotColor(c.CivId);
+            int v = quads * 4;
+            _vertices[v]     = new Vector3(x - h, y - h, 0f);
+            _vertices[v + 1] = new Vector3(x - h, y + h, 0f);
+            _vertices[v + 2] = new Vector3(x + h, y + h, 0f);
+            _vertices[v + 3] = new Vector3(x + h, y - h, 0f);
+
+            // Anyone under an army order (March, Return or Defend) gets the deeper soldier tint
+            Color32 color = order != ArmyOrder.None ? GetSoldierColor(c.CivId) : GetDotColor(c.CivId);
             _colors[v]     = color;
             _colors[v + 1] = color;
             _colors[v + 2] = color;
@@ -145,15 +156,30 @@ public class CitizenRenderer : MonoBehaviour
     private Color32 GetDotColor(int civId)
     {
         if (civId < 0) return new Color32(255, 255, 255, 255);
+        EnsureCivColors(civId);
+        return _civDotColors[civId];
+    }
 
-        // Grow the cache up to this civ id (civ ids are sequential list indices)
+    // Full-strength civ color, slightly darkened. Next to the pale civilian dots it reads as
+    // "soldier", but it's still clearly the kingdom's own colour, even deep in enemy territory.
+    private Color32 GetSoldierColor(int civId)
+    {
+        if (civId < 0) return new Color32(255, 255, 255, 255);
+        EnsureCivColors(civId);
+        return _civSoldierColors[civId];
+    }
+
+    // Grow both caches up to this civ id (civ ids are sequential list indices). Both lists
+    // always grow together, so they're always the same length.
+    private void EnsureCivColors(int civId)
+    {
         while (_civDotColors.Count <= civId)
         {
             var civ = civManager.GetCiv(_civDotColors.Count);
             Color baseColor = civ != null ? civ.Color : Color.white;
-            _civDotColors.Add(Color.Lerp(baseColor, Color.white, 0.45f));
+            _civDotColors.Add(Color.Lerp(baseColor, Color.white, 0.45f));    // Color → Color32 converts implicitly
+            _civSoldierColors.Add(Color.Lerp(baseColor, Color.black, 0.2f));
         }
-        return _civDotColors[civId];
     }
 
     private static Material BuildMaterial()

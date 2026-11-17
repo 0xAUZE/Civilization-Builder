@@ -42,6 +42,7 @@ public class WarSystem : MonoBehaviour
     private const int OrderReviewInterval = 10;
     private const int NoTarget            = -1;
     private const int NoSlot              = -1; // end of a tile's soldier list
+    private const int SiegeLogCooldownTicks = 200; // at most one "besieged" log line per city per this many ticks
 
     // A class rather than a struct so NoteProgress can change a record in place
     // (a struct taken out of a List is a copy).
@@ -65,6 +66,8 @@ public class WarSystem : MonoBehaviour
     private int[] _armyTarget = System.Array.Empty<int>();
     // Scratch for CountDeployedByCity, kept as a field so reviews don't allocate
     private int[] _deployed   = System.Array.Empty<int>();
+    // Indexed by city id: the tick a SiegeBegunEvent was last published for it (-1 = never)
+    private int[] _siegeLoggedTick = System.Array.Empty<int>();
 
     // ── Battle pass scratch (allocated once in Initialize, reused every tick) ──
     // Soldiers of warring kingdoms, bucketed by tile as singly linked lists threaded through
@@ -564,7 +567,19 @@ public class WarSystem : MonoBehaviour
             citySystem.SetSiegeState(city, progress, capturer, underAttack);
 
             // After the state is written, so FollowOrder already sees UnderAttack when it runs
-            if (underAttack && !wasUnderAttack)      citizenManager.RallyGarrison(city.Id);
+            if (underAttack && !wasUnderAttack)
+            {
+                citizenManager.RallyGarrison(city.Id);
+
+                // Throttled so a siege flickering in and out of range doesn't spam the log.
+                // -1 means this city has never been logged, so the first siege always shows.
+                int lastLogged = _siegeLoggedTick[city.Id];
+                if (lastLogged < 0 || _currentTick - lastLogged >= SiegeLogCooldownTicks)
+                {
+                    _siegeLoggedTick[city.Id] = _currentTick;
+                    EventBus.Publish(new SiegeBegunEvent(owner.Id, attacker, city.Name));
+                }
+            }
             else if (!underAttack && wasUnderAttack) citizenManager.StandDownGarrison(city.Id);
 
             if (progress > 0f || underAttack || capturer != -1) dirty = true;
@@ -911,5 +926,8 @@ public class WarSystem : MonoBehaviour
         System.Array.Resize(ref _armyTarget, size); // keeps the existing entries
         for (int i = oldSize; i < size; i++) _armyTarget[i] = NoTarget;
         _deployed = new int[size];
+
+        System.Array.Resize(ref _siegeLoggedTick, size); // keeps the existing entries
+        for (int i = oldSize; i < size; i++) _siegeLoggedTick[i] = -1; // -1 = never logged
     }
 }

@@ -14,6 +14,8 @@ public class CivInfoPanel : MonoBehaviour
 
     private TextMeshProUGUI _label;
     private int _selectedCivId = -1;
+    private int[] _deployed = new int[16]; // soldiers on the march per home city id; reused every refresh
+    private int _campaignTotal;            // sum of _deployed over the selected civ's cities
 
     private void Awake()
     {
@@ -90,7 +92,9 @@ public class CivInfoPanel : MonoBehaviour
         string leaderName  = leader?.Name ?? "—";
         // The ruler's character, which sets where corruption is heading; nothing shown without a leader
         string leaderLine  = leader != null ? $"{leaderName} ({GreedWord(leader.TraitGreed)})" : leaderName;
-        string warLine     = civ.AtWarWith.Count > 0 ? $"At war  ({civ.AtWarWith.Count})" : "At peace";
+        CountDeployed(civ);
+        string warLine     = BuildWarLine(civ);
+        string armyLine    = BuildArmyLine(civ);
 
         // Current corruption and the level it is drifting toward, e.g. "42% → 90%".
         // Once they round to the same whole number the arrow adds nothing, so show one figure.
@@ -111,9 +115,54 @@ public class CivInfoPanel : MonoBehaviour
             $"Gold:        +{civ.GoldIncome:F1}\n" +
             $"Science:     +{civ.ScienceIncome:F1}  Prod: +{civ.ProductionIncome:F1}\n" +
             $"Corruption:  {corruption}\n" +
-            $"{warLine}" +
+            $"{warLine}\n" +
+            armyLine +
             BuildJobLine(civ) +
             BuildCityLines(civ, leaderName);
+    }
+
+    // Fills _deployed (marching soldiers per home city) and _campaignTotal for this civ.
+    private void CountDeployed(Civilization civ)
+    {
+        _campaignTotal = 0;
+        if (citySystem == null || citizenManager == null) return;
+
+        int needed = citySystem.Cities.Count; // city ids are indexes into Cities, so this is big enough
+        if (_deployed.Length < needed)
+            _deployed = new int[needed * 2];  // grow with headroom; rare, so the allocation is fine
+        else
+            System.Array.Clear(_deployed, 0, _deployed.Length); // CountDeployedByCity does not clear
+
+        citizenManager.CountDeployedByCity(_deployed);
+
+        foreach (var city in citySystem.Cities)
+            if (!city.IsDestroyed && city.CivId == civ.Id)
+                _campaignTotal += _deployed[city.Id];
+    }
+
+    // "At war with: Avaria, Tolmen", or "At peace"
+    private string BuildWarLine(Civilization civ)
+    {
+        if (civ.AtWarWith.Count == 0) return "At peace";
+
+        var sb = new StringBuilder("At war with: ");
+        bool first = true;
+        foreach (int enemyId in civ.AtWarWith)
+        {
+            if (!first) sb.Append(", ");
+            first = false;
+            sb.Append(civManager.GetCiv(enemyId)?.Name ?? "?"); // ?. guards a civ that no longer exists
+        }
+        return sb.ToString();
+    }
+
+    // "Army:        42 soldiers  (18 on campaign)". No trailing newline: BuildJobLine starts with one.
+    private string BuildArmyLine(Civilization civ)
+    {
+        int soldiers = civ.JobCounts[(int)CitizenJob.Soldier];
+        string campaign = (civ.AtWarWith.Count > 0 || _campaignTotal > 0)
+            ? $"  ({_campaignTotal:N0} on campaign)" : "";
+        return $"Army:        {soldiers:N0} soldiers{campaign}";
     }
 
     // One word for a ruler's greed (0–1), split into rough thirds
@@ -147,8 +196,30 @@ public class CivInfoPanel : MonoBehaviour
                 : $"Prince {city.Governor?.Name ?? "—"}";
             string unrest = city.UnrestSweeps > 0 ? "  (!)" : "";
 
+            // Soldiers from this city currently marching (guard: id could outrun the cached array)
+            int deployedHere = city.Id < _deployed.Length ? _deployed[city.Id] : 0;
+            string army = deployedHere > 0 ? $"  army out {deployedHere}" : "";
+
+            // Red TMP rich-text tag; </color> restores the civ colour set on the whole label
+            string siege = "";
+            if (city.UnderAttack)
+            {
+                // Live siege: name the capturer and show the meter once one is known
+                string attacker = city.CapturingCivId != -1
+                    ? civManager.GetCiv(city.CapturingCivId)?.Name
+                    : null;
+                siege = attacker != null
+                    ? $"  <color=#FF4444>BESIEGED by {attacker} {city.CaptureProgress:F0}%</color>"
+                    : "  <color=#FF4444>BESIEGED</color>";
+            }
+            else if (city.CaptureProgress > 0f)
+            {
+                // Besiegers have left, so the meter is draining back down
+                siege = $"  <color=#FFAA44>siege lifting {city.CaptureProgress:F0}%</color>";
+            }
+
             sb.Append($"\n {(city.IsCapital ? "*" : "-")} {city.Name} — {governor}" +
-                      $"   pop {city.Population:N0}   loyalty {city.Loyalty:F0}%{unrest}");
+                      $"   pop {city.Population:N0}   loyalty {city.Loyalty:F0}%{unrest}{army}{siege}");
         }
         return sb.ToString();
     }

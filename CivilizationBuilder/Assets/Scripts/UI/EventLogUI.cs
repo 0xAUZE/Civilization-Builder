@@ -37,6 +37,8 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<CityCapturedEvent>(OnCityCaptured);
         EventBus.Subscribe<CivRelocatedEvent>(OnCivRelocated);
         EventBus.Subscribe<CivTrappedEvent>(OnCivTrapped);
+        EventBus.Subscribe<SiegeBegunEvent>(OnSiegeBegun);
+        EventBus.Subscribe<CapitalMovedEvent>(OnCapitalMoved);
     }
 
     private void OnDestroy()
@@ -58,6 +60,8 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<CityCapturedEvent>(OnCityCaptured);
         EventBus.Unsubscribe<CivRelocatedEvent>(OnCivRelocated);
         EventBus.Unsubscribe<CivTrappedEvent>(OnCivTrapped);
+        EventBus.Unsubscribe<SiegeBegunEvent>(OnSiegeBegun);
+        EventBus.Unsubscribe<CapitalMovedEvent>(OnCapitalMoved);
     }
 
     private void BuildUI()
@@ -110,7 +114,7 @@ public class EventLogUI : MonoBehaviour
         Log($"<color=#FF6666>{CivName(e.AttackerCivId)}</color> declares war on <color=#FF6666>{CivName(e.DefenderCivId)}</color>");
 
     private void OnWarEnded(WarEndedEvent e) =>
-        Log($"{CivName(e.WinnerCivId)} defeats {CivName(e.LoserCivId)}");
+        Log($"<color=#FF6666>{CivName(e.WinnerCivId)}</color> conquers {CivName(e.LoserCivId)}");
 
     private void OnPeaceMade(PeaceMadeEvent e) =>
         Log($"<color=#88DD88>{CivName(e.CivAId)}</color> and <color=#88DD88>{CivName(e.CivBId)}</color> make peace");
@@ -170,11 +174,17 @@ public class EventLogUI : MonoBehaviour
             $"<color=#FFCC44>{CivName(e.NewCivId)}</color>");
 
     private void OnCityLost(CityLostEvent e) =>
-        Log($"<color=#888888>{e.CityName}</color> falls — lost to {CivName(e.CivId)}");
+        Log($"<color=#888888>{e.CityName}</color> of {CivName(e.CivId)} is destroyed");
 
     private void OnCityCaptured(CityCapturedEvent e) =>
         Log($"<color=#FF6666>{CivName(e.ConquerorCivId)}</color> captures " +
             $"{(e.WasCapital ? "the capital " : "")}{e.CityName} from {CivName(e.LoserCivId)}");
+
+    private void OnSiegeBegun(SiegeBegunEvent e) =>
+        Log($"<color=#FF9944>{e.CityName}</color> of {CivName(e.CivId)} is besieged by {CivName(e.BesiegerCivId)}");
+
+    private void OnCapitalMoved(CapitalMovedEvent e) =>
+        Log($"{CivName(e.CivId)} moves its throne to <color=#AADDFF>{e.CityName}</color>");
 
     private void OnCivRelocated(CivRelocatedEvent e) =>
         Log($"<color=#AADDFF>{CivName(e.CivId)}</color> descends from the mountains");

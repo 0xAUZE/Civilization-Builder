@@ -147,10 +147,11 @@ public readonly struct CityJoinedRebellionEvent
     }
 }
 
-// Published when a city is destroyed because its tile was lost (conquest or flood).
+// Published when a city is destroyed because its own tile was lost (a flood). Captures publish
+// CityCapturedEvent instead.
 public readonly struct CityLostEvent
 {
-    public readonly int    CivId;
+    public readonly int    CivId; // the kingdom that LOST the city
     public readonly string CityName;
     public CityLostEvent(int civId, string cityName) { CivId = civId; CityName = cityName; }
 }
@@ -167,6 +168,26 @@ public readonly struct CityCapturedEvent
     {
         LoserCivId = loserCivId; ConquerorCivId = conquerorCivId; CityName = cityName; WasCapital = wasCapital;
     }
+}
+
+// Published by WarSystem when enemy soldiers first close in on a city (rate-limited per city).
+public readonly struct SiegeBegunEvent
+{
+    public readonly int    CivId;         // owner of the besieged city
+    public readonly int    BesiegerCivId;
+    public readonly string CityName;
+    public SiegeBegunEvent(int civId, int besiegerCivId, string cityName)
+    {
+        CivId = civId; BesiegerCivId = besiegerCivId; CityName = cityName;
+    }
+}
+
+// Published by CitySystem when a captured capital's throne moves to another city.
+public readonly struct CapitalMovedEvent
+{
+    public readonly int    CivId;
+    public readonly string CityName; // the new capital
+    public CapitalMovedEvent(int civId, string cityName) { CivId = civId; CityName = cityName; }
 }
 
 // ── Resource simulation ──────────────────────────────────────────────────────

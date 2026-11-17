@@ -897,6 +897,9 @@ public class CitySystem : MonoBehaviour
         heir.UnrestSweeps = 0;
 
         loser.MoveCapital(heir.Tile);
+
+        // Only reached when an heir city exists, so a new capital really was chosen
+        EventBus.Publish(new CapitalMovedEvent(loser.Id, heir.Name));
     }
 
     // The hand-over shared by both capture paths: land, owner, prince and siege state.
