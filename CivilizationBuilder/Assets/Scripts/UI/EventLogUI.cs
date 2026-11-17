@@ -23,6 +23,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<WarDeclaredEvent>(OnWarDeclared);
         EventBus.Subscribe<WarEndedEvent>(OnWarEnded);
         EventBus.Subscribe<PeaceMadeEvent>(OnPeaceMade);
+        EventBus.Subscribe<PeaceRefusedEvent>(OnPeaceRefused);
         EventBus.Subscribe<CivCollapsedEvent>(OnCivCollapsed);
         EventBus.Subscribe<EraAdvancedEvent>(OnEraAdvanced);
         EventBus.Subscribe<DisasterEvent>(OnDisaster);
@@ -46,6 +47,7 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<WarDeclaredEvent>(OnWarDeclared);
         EventBus.Unsubscribe<WarEndedEvent>(OnWarEnded);
         EventBus.Unsubscribe<PeaceMadeEvent>(OnPeaceMade);
+        EventBus.Unsubscribe<PeaceRefusedEvent>(OnPeaceRefused);
         EventBus.Unsubscribe<CivCollapsedEvent>(OnCivCollapsed);
         EventBus.Unsubscribe<EraAdvancedEvent>(OnEraAdvanced);
         EventBus.Unsubscribe<DisasterEvent>(OnDisaster);
@@ -116,8 +118,24 @@ public class EventLogUI : MonoBehaviour
     private void OnWarEnded(WarEndedEvent e) =>
         Log($"<color=#FF6666>{CivName(e.WinnerCivId)}</color> conquers {CivName(e.LoserCivId)}");
 
-    private void OnPeaceMade(PeaceMadeEvent e) =>
-        Log($"<color=#88DD88>{CivName(e.CivAId)}</color> and <color=#88DD88>{CivName(e.CivBId)}</color> make peace");
+    // A sued-for peace names who asked; a stalemate or Broker Peace (SuitorCivId -1) keeps the plain line
+    private void OnPeaceMade(PeaceMadeEvent e)
+    {
+        if (e.SuitorCivId >= 0)
+        {
+            int other = e.SuitorCivId == e.CivAId ? e.CivBId : e.CivAId; // whoever didn't sue accepted
+            Log($"<color=#88DD88>{CivName(e.SuitorCivId)}</color> sues for peace — " +
+                $"<color=#88DD88>{CivName(other)}</color> accepts");
+        }
+        else
+        {
+            Log($"<color=#88DD88>{CivName(e.CivAId)}</color> and <color=#88DD88>{CivName(e.CivBId)}</color> make peace");
+        }
+    }
+
+    private void OnPeaceRefused(PeaceRefusedEvent e) =>
+        Log($"<color=#FF9944>{CivName(e.SuitorCivId)}</color> sues for peace — " +
+            $"<color=#FF6666>{CivName(e.RefuserCivId)}</color> refuses");
 
     private void OnCivCollapsed(CivCollapsedEvent e) =>
         Log($"<color=#888888>{CivName(e.CivId)}</color> collapses <color=#888888>({e.Reason})</color>");

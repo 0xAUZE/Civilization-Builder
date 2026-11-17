@@ -61,13 +61,30 @@ public readonly struct WarEndedEvent
     public WarEndedEvent(int winner, int loser) { WinnerCivId = winner; LoserCivId = loser; }
 }
 
-// Published by WarSystem.MakePeace when a war ends without a winner (stalemate or Broker
-// Peace). WarEndedEvent is kept for a war that is won.
+// Published by WarSystem.MakePeace when a war ends without a winner: a stalemate, Broker
+// Peace, or an accepted peace offer. WarEndedEvent is kept for a war that is won.
 public readonly struct PeaceMadeEvent
 {
     public readonly int CivAId;
     public readonly int CivBId;
-    public PeaceMadeEvent(int civAId, int civBId) { CivAId = civAId; CivBId = civBId; }
+    public readonly int SuitorCivId; // the side that sued for peace; -1 = nobody sued (stalemate or Broker Peace)
+    // `suitorCivId = -1` is an optional parameter: existing two-argument calls still compile unchanged
+    public PeaceMadeEvent(int civAId, int civBId, int suitorCivId = -1)
+    {
+        CivAId = civAId; CivBId = civBId; SuitorCivId = suitorCivId;
+    }
+}
+
+// Published by WarSystem when the losing side of a war sues for peace and the other side
+// refuses. The war goes on; it gets no new offer for PeaceOfferCooldownTicks.
+public readonly struct PeaceRefusedEvent
+{
+    public readonly int SuitorCivId;
+    public readonly int RefuserCivId;
+    public PeaceRefusedEvent(int suitorCivId, int refuserCivId)
+    {
+        SuitorCivId = suitorCivId; RefuserCivId = refuserCivId;
+    }
 }
 
 public readonly struct CivCollapsedEvent

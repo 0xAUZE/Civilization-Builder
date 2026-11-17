@@ -4,13 +4,13 @@
 
 ---
 
-## Current State (2026-11-16)
+## Current State (2026-11-17)
 
 **All original phases (1–10) are complete, and the scene matches the code.** Scene wiring was finished and verified in Play mode; `Docs/scene-wiring-checklist.md` is now a historical record.
 
-Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, and ruler-driven corruption with kings and princes who die of old age.
+Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, ruler-driven corruption with kings and princes who die of old age, pathfinding (Stage 1), and physical war with marching armies, battles, city capture and peace offers (Stage 2, complete).
 
-**Nothing is outstanding.** Open balance questions are listed under "Known balance notes".
+**Next candidates:** economies (the user expects trade between kingdoms to keep peace after a truce, see Stage 2D), the boom-and-bust starvation cycle (own session), and pathfinding Stage 3 (crossing water; needs a design session). Open balance questions are listed under "Known balance notes".
 
 ---
 
@@ -27,6 +27,7 @@ Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no a
 | Camera pan/zoom/hover | `World/WorldMapController.cs` | Update-driven, not tick |
 | Civ data + lifecycle | `Civilization/Civilization.cs`, `CivilizationManager.cs` | Player-spawned only; also `SpawnSecessionCiv`, `RelocateCiv` |
 | AI | `Civilization/AI/` — `CivAI`, `ExpansionStrategy`, `DiplomacyStrategy`, `RelocationStrategy` | Order: relocate → war → expand → declare war |
+| War | `War/WarSystem.cs` | Wars, truces, stalemates, peace offers, army orders, battles, sieges, captures |
 | Resources | `Resources/ResourceSystem.cs` | Yields × job staffing − food upkeep |
 | Eras | `Eras/EraSystem.cs`, `EraDefinition.cs` | Stone Age, Bronze Age assets |
 | Collapse | `Collapse/CollapseSystem.cs` | Extinction + conquest only |
@@ -39,7 +40,7 @@ Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no a
 
 ### Events in GameEvents.cs
 
-`TickEvent`, `CivExpandedEvent`, `CivTileLostEvent`, `CivRelocatedEvent`, `CivTrappedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `CityFoundedEvent`, `CitySecededEvent`, `CityJoinedRebellionEvent`, `CityLostEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `PrinceDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `PlacementModeChangedEvent`, `CivSelectedEvent`, `NewCivSpawnedEvent`, `GodPowerUsedEvent`
+`TickEvent`, `CivExpandedEvent`, `CivTileLostEvent`, `CivRelocatedEvent`, `CivTrappedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `PeaceMadeEvent` (with `SuitorCivId`), `PeaceRefusedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `CityFoundedEvent`, `CitySecededEvent`, `CityJoinedRebellionEvent`, `CityLostEvent`, `CityCapturedEvent`, `SiegeBegunEvent`, `CapitalMovedEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `PrinceDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `PlacementModeChangedEvent`, `CivSelectedEvent`, `NewCivSpawnedEvent`, `GodPowerUsedEvent`
 
 ---
 
@@ -53,7 +54,7 @@ Grid
  └─ HoverOverlay     — hover highlight (Order 2)
 WorldSystem         — WorldMap, WorldGenerator, WorldRenderer, PathSystem, CivilizationManager,
                       CitizenManager, CitySystem, ResourceSystem, EraSystem,
-                      CollapseSystem, DisasterSystem, GodPowerSystem,
+                      WarSystem, CollapseSystem, DisasterSystem, GodPowerSystem,
                       MapInputHandler, CivPlacementController
 WorldMapController  — standalone
 CitizenRenderer     — standalone (sorting order 3)
@@ -68,7 +69,7 @@ Canvas
 ## Key architecture decisions
 
 - **No auto-spawn**: the world starts empty. The player toggles placement mode in CivPlacementUI and clicks land tiles. A kingdom forms on the first click in an area; clicks within `GameSettings.PlacementRadius` of its capital add citizens. The founding citizen becomes leader.
-- **Collapse rules**: only **extinction** (zero citizens — `CollapseSystem.CheckExtinction`) or **conquest** (capital captured — `CivAI.AttackEnemy`).
+- **Collapse rules**: only **extinction** (zero citizens — `CollapseSystem.CheckExtinction`) or **conquest** (last city captured — `WarSystem` resolves the capture through `CitySystem.CaptureCity`; losing the capital only moves the throne).
 - **Population authority**: `CitizenManager` owns `civ.Population`. ResourceSystem writes `GrowthBuffer`; CitizenManager flushes it into births and applies starvation deaths.
 - **God powers are free**: no energy, no cooldowns. `CanActivate` only requires a living selected civ.
 - **Click routing**: `MapInputHandler` and `CivPlacementController` both subscribe to `PlacementModeChangedEvent`; placement owns all left-clicks while active.
@@ -170,7 +171,25 @@ Canvas
   - Map: soldiers on March/Return are drawn 1.5× larger in a deeper civ colour, and Defend soldiers get the deeper colour at normal size. City markers pulse red while UnderAttack and show a capture bar in the besieger's colour.
   - Tested in Play mode: siege, capture, conquest, throne-move log lines, the panel text and an active siege bar were all verified; console clean. Test note: `CivilizationManager.SpawnNewCiv` alone gives a kingdom with no citizens and no king. Test scripts must seed one (as placement does) or use `CitySystem.ForceSecession` to make rivals.
   - Seen, not fixed: two cities named "Porthaven" in one kingdom (city names can repeat).
-- **Next: Phase 2D (balance run, losing-side peace offer, docs).**
+- **Phase 2D done 2026-11-17. Stage 2 is complete.**
+  - **Baseline run** (before peace offers): 5,000 ticks, three kingdoms seeded with 20 citizens each on a 235-tile island.
+    - Every war ended in total conquest: the first war started at tick 211, one kingdom fell at 512 and the other at 813, and one kingdom ruled alone after that.
+    - Three one-city rebellions (ticks 2730, 3780, 4050) were each retaken within about 80 ticks. No war ever ended in a stalemate.
+    - Deaths: about 540 in battle against about 5,300 from starvation (estimate). Plague struck 6 times at about 250 each.
+    - Mustering for war took soldiers from 45 to 335 and cut the food surplus from 65 to 19. Worst tick 6 ms, average 0.15 ms.
+  - **Peace-offer design (user decisions 2026-11-17):**
+    - Offering: the losing side offers when it has lost a city to that enemy in this war, or while its strength is under half the enemy's; one-city rebels can offer at once. At most one offer per war every 200 ticks.
+    - Acceptance: the winner accepts on a random roll, with chance = (1 − ruler aggression) × 0.5 + war age / 1,500.
+    - Terms: each side keeps what it holds (white peace), then the normal truce. New settings: PeaceOfferStrengthRatio, PeaceOfferCooldownTicks, PeaceAcceptChance, PeaceWearinessTicks.
+  - **Deferred to its own session (user decision):** a boom-and-bust population cycle. The population grows until food runs short, then famine cuts it back (one kingdom swung between 960 and 1,940). This is the biggest killer in the game and is not caused by war.
+  - **Peace offer implemented** (Opus agent, reviewed): `WarSystem.ReviewPeaceOffers` runs at each review between `EndStalemates` and `ReviewArmyOrders`. War records count cities lost per side. Accepted offers go through `MakePeace(a, b, suitorCivId)`; refusals publish `PeaceRefusedEvent`. The log shows "X sues for peace — Y accepts/refuses". New settings use the code defaults (the asset picks them up on its next save).
+  - **Second run** (5,000 ticks, three kingdoms, 216-tile island; random world, so the comparison is directional):
+    - Rival kingdoms survived until tick 3184 (baseline 813), and one rebel kingdom lived about 1,150 ticks (baseline about 80). 13 offers were made and 3 accepted: one 500 ticks into a war, one from a one-city rebel at once, and one between two rebels.
+    - Battle deaths about 1,050 and starvation about 4,560. Worst tick 7.1 ms, average 0.19 ms. Console clean.
+  - **Left as is (user decision 2026-11-17):**
+    - **Peace only buys one truce.** Both peaces involving the big kingdom were followed by a new war 2–4 ticks after the 1,000-tick truce expired.
+    - **Mustering is all or nothing.** The big kingdom raised 498 soldiers (25%) against a rebel of 64 people with no soldiers, and famine and plague followed.
+    - The user plans **economies** (trade) next, which should pacify kingdoms that hold a truce. A longer truce, a smaller war share, or mustering in proportion to the enemy remain options if that is not enough.
 - **Workflow agreed with the user:** Sonnet sub-agent for lookups; Opus sub-agent proposes code read-only and hands it back; the main session reviews every line, sends errors back to Opus, applies what passes, then compiles and tests in Play mode and stops Play mode when done.
 
 ---

@@ -95,6 +95,14 @@ public class GameSettings : ScriptableObject
     public int   WarStalemateTicks = 600;
     [Tooltip("After peace, the two kingdoms cannot declare war on each other for this many ticks")]
     public int   TruceTicks = 1000;
+    [Tooltip("A side may sue for peace once its military strength falls below this share of its enemy's (a side that has lost a city to that enemy in the war may always sue)")]
+    [Range(0f, 1f)] public float PeaceOfferStrengthRatio = 0.5f;
+    [Tooltip("After a peace offer, accepted or refused, the same war sees no new offer for this many ticks")]
+    public int   PeaceOfferCooldownTicks = 200;
+    [Tooltip("Chance a ruler with no aggression accepts an offer at the start of a war (a fully aggressive ruler starts at 0)")]
+    [Range(0f, 1f)] public float PeaceAcceptChance = 0.5f;
+    [Tooltip("A war this old is accepted by any ruler; acceptance chance rises linearly toward it (0 = no war weariness)")]
+    public int   PeaceWearinessTicks = 1500;
     [Tooltip("Chance per tick that a soldier dies in an even fight (as many enemies as friends within 3×3 tiles, himself included), before the odds exponent and the defender's advantage")]
     [Range(0f, 1f)] public float BattleLethality = 0.08f;
     [Tooltip("How much numbers count in a fight. 0.5 = both sides lose the same number of soldiers however lopsided the fight; 1 = losses fall in proportion to how badly a side is outnumbered; in between, numbers help but less sharply")]

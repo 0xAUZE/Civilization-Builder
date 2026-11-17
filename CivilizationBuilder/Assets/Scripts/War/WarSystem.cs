@@ -26,6 +26,14 @@ using UnityEngine;
 //                 absorbed and collapses (CollapseSystem.TriggerCollapse, reason "conquest").
 //   • Stalemate — a war with no progress (a filling or contested siege, or a capture) for
 //                 WarStalemateTicks ends in a white peace.
+//   • Peace     — at each review the losing side of a war may sue for peace: a side that has
+//                 lost a city to the enemy in this war, or whose MilitaryStrength is below
+//                 PeaceOfferStrengthRatio × the enemy's (if both qualify, the weaker offers).
+//                 The enemy's ruler accepts with one roll: the calmer the ruler and the older
+//                 the war, the likelier (PeaceAcceptChance, PeaceWearinessTicks). Accepted → a
+//                 white peace through MakePeace (captured cities stay captured). Refused →
+//                 PeaceRefusedEvent. Either way that war gets no new offer for
+//                 PeaceOfferCooldownTicks.
 public class WarSystem : MonoBehaviour
 {
     [SerializeField] private GameSettings        settings;
@@ -36,7 +44,7 @@ public class WarSystem : MonoBehaviour
     [SerializeField] private WorldMap            worldMap;       // map size and tile owners; found on this GameObject if empty
     [SerializeField] private CollapseSystem      collapseSystem; // ends a kingdom whose last city falls; optional
 
-    // Ticks between reviews of army orders and stalemates. Matches one loyalty sweep at the
+    // Ticks between reviews of stalemates, peace offers and army orders. Matches one loyalty sweep at the
     // default CitizenBatchDivisor (10), and ticks start at 1, so each review runs on the same
     // tick a sweep completes and sees a fresh census.
     private const int OrderReviewInterval = 10;
@@ -44,14 +52,17 @@ public class WarSystem : MonoBehaviour
     private const int NoSlot              = -1; // end of a tile's soldier list
     private const int SiegeLogCooldownTicks = 200; // at most one "besieged" log line per city per this many ticks
 
-    // A class rather than a struct so NoteProgress can change a record in place
-    // (a struct taken out of a List is a copy).
+    // A class rather than a struct so NoteProgress, CountCityLost and the peace review can
+    // change a record in place (a struct taken out of a List is a copy).
     private sealed class War
     {
         public int CivA;
         public int CivB;
         public int StartTick;
         public int LastProgressTick;
+        public int CitiesLostByA;  // cities CivA has lost to CivB in this war
+        public int CitiesLostByB;  // cities CivB has lost to CivA in this war
+        public int NextOfferTick;  // no peace offer is made in this war before this tick
     }
 
     private readonly List<War> _wars = new();
@@ -184,9 +195,10 @@ public class WarSystem : MonoBehaviour
 
         if (e.TickCount % OrderReviewInterval != 0) return;
 
-        // Stalemates first: the peace they make recalls armies, so the review below sees the
-        // world after those wars have ended
+        // Stalemates and peace offers first: the peace they make recalls armies, so the army
+        // review below sees the world after those wars have ended
         EndStalemates();
+        ReviewPeaceOffers();
         ReviewArmyOrders();
     }
 
@@ -215,7 +227,13 @@ public class WarSystem : MonoBehaviour
 
         a.DeclareWar(b.Id);
         b.DeclareWar(a.Id); // war is always mutual
-        _wars.Add(new War { CivA = a.Id, CivB = b.Id, StartTick = _currentTick, LastProgressTick = _currentTick });
+        // The city-loss counters start at 0 (an int field's default). NextOfferTick = now, so the
+        // losing side may sue for peace at the very next review.
+        _wars.Add(new War
+        {
+            CivA = a.Id, CivB = b.Id, StartTick = _currentTick, LastProgressTick = _currentTick,
+            NextOfferTick = _currentTick,
+        });
         _truceUntil.Remove(PairKey(a.Id, b.Id)); // a god may break a truce; drop the stale entry
 
         EventBus.Publish(new WarDeclaredEvent(a.Id, b.Id));
@@ -223,8 +241,10 @@ public class WarSystem : MonoBehaviour
     }
 
     // Ends a war without a winner: clears it on both sides, starts the truce, recalls the
-    // armies marching on each other, and publishes PeaceMadeEvent. Not at war → does nothing.
-    public void MakePeace(Civilization a, Civilization b)
+    // armies marching on each other, and publishes PeaceMadeEvent. suitorCivId is the side that
+    // sued for peace (-1 = nobody sued: a stalemate or Broker Peace). Not at war → does nothing.
+    // `= -1` makes the parameter optional, so the existing two-argument calls compile unchanged.
+    public void MakePeace(Civilization a, Civilization b, int suitorCivId = -1)
     {
         if (!_initialized || a == null || b == null || a.Id == b.Id) return;
         int index = FindWar(a.Id, b.Id);
@@ -236,7 +256,7 @@ public class WarSystem : MonoBehaviour
         _truceUntil[PairKey(a.Id, b.Id)] = _currentTick + settings.TruceTicks;
         RecallArmiesBetween(a.Id, b.Id);
 
-        EventBus.Publish(new PeaceMadeEvent(a.Id, b.Id));
+        EventBus.Publish(new PeaceMadeEvent(a.Id, b.Id, suitorCivId));
     }
 
     // Marks a war as still going somewhere, so it isn't ended as a stalemate. Called by the
@@ -686,6 +706,7 @@ public class WarSystem : MonoBehaviour
             {
                 case CaptureResult.Captured:
                     NoteProgress(loser.Id, conqueror.Id);
+                    CountCityLost(loser.Id, conqueror.Id); // lets the loser sue for peace
                     // The loser's army from this city is recalled. On the way back each soldier
                     // finds his home city in foreign hands and demobilises (CitizenManager.FollowOrder).
                     ClearTarget(city.Id);
@@ -724,6 +745,101 @@ public class WarSystem : MonoBehaviour
             if (a != null && b != null) MakePeace(a, b);
             else _wars.RemoveAt(i); // ids are never reused, so this can't happen; never keep a bad record
         }
+    }
+
+    // The losing side of each war may sue for peace (see the header comment). The other side's
+    // ruler accepts or refuses with one roll. Runs after EndStalemates, so a war that has just
+    // ended as a stalemate is already gone. Allocates nothing.
+    private void ReviewPeaceOffers()
+    {
+        // Backwards: an accepted offer's MakePeace removes record i (one record per pair),
+        // which only shifts the records already visited
+        for (int i = _wars.Count - 1; i >= 0; i--)
+        {
+            // Defensive: if anything that reacts to a peace ever ended more than one war, skip
+            // indices that no longer exist instead of reading past the end of the list
+            if (i >= _wars.Count) continue;
+
+            var war = _wars[i];
+            if (_currentTick < war.NextOfferTick) continue; // still cooling down from the last offer
+
+            var a = civManager.GetCiv(war.CivA);
+            var b = civManager.GetCiv(war.CivB);
+            // OnCivCollapsed removes a dead kingdom's wars, so this shouldn't happen; skip rather than guess
+            if (a == null || b == null || a.IsCollapsed || b.IsCollapsed) continue;
+
+            int suitorId = PickSuitor(war, a, b);
+            if (suitorId < 0) continue; // neither side is losing badly enough to ask
+
+            // Accepted or refused, this war waits for its next offer (an accepted one removes the
+            // record anyway, so this only matters on a refusal)
+            war.NextOfferTick = _currentTick + settings.PeaceOfferCooldownTicks;
+
+            int   winnerId = suitorId == a.Id ? b.Id : a.Id; // the side that didn't sue decides
+            float chance   = AcceptChance(winnerId, war.StartTick);
+            // Random.value can return exactly 1, so a certain acceptance is checked on its own
+            bool  accepted = chance >= 1f || Random.value < chance;
+
+            if (accepted) MakePeace(a, b, suitorId); // white peace: each side keeps what it holds
+            else          EventBus.Publish(new PeaceRefusedEvent(suitorId, winnerId));
+        }
+    }
+
+    // The side that sues for peace in this war, or -1 if neither qualifies. A side qualifies if
+    // it has lost a city to the other in this war, or is outmatched (IsOutmatched). If both
+    // qualify, the weaker offers; on equal strength, the side that lost more cities; still
+    // equal, CivA.
+    private int PickSuitor(War war, Civilization a, Civilization b)
+    {
+        float strengthA = a.MilitaryStrength;
+        float strengthB = b.MilitaryStrength;
+        bool  aQualifies = war.CitiesLostByA > 0 || IsOutmatched(strengthA, strengthB);
+        bool  bQualifies = war.CitiesLostByB > 0 || IsOutmatched(strengthB, strengthA);
+
+        if (aQualifies && !bQualifies) return a.Id;
+        if (bQualifies && !aQualifies) return b.Id;
+        if (!aQualifies)               return -1; // neither qualifies
+
+        // Both qualify. Strength is a soldier count plus StrengthPerCity per city, so an exact
+        // float compare is fine here.
+        if (strengthA != strengthB) return strengthA < strengthB ? a.Id : b.Id;
+        if (war.CitiesLostByA != war.CitiesLostByB)
+            return war.CitiesLostByA > war.CitiesLostByB ? a.Id : b.Id;
+        return a.Id;
+    }
+
+    // Is a kingdom of strength `own` below PeaceOfferStrengthRatio × an enemy of strength `enemy`?
+    // An enemy with no strength outmatches nobody, so two kingdoms at 0 never qualify this way.
+    // `=>` makes this a one-line (expression-bodied) method.
+    private bool IsOutmatched(float own, float enemy) =>
+        enemy > 0f && Mathf.Max(0f, own) < settings.PeaceOfferStrengthRatio * enemy;
+
+    // Chance that kingdom winnerId accepts a peace offer in a war that began at startTick:
+    // (1 − its ruler's aggression) × PeaceAcceptChance, plus the war's age ÷ PeaceWearinessTicks,
+    // clamped to 0–1. A calm ruler may accept early; once PeaceWearinessTicks have passed, every ruler does.
+    private float AcceptChance(int winnerId, int startTick)
+    {
+        // GetLeader returns null when there is no living ruler; `?.` then gives null and `??`
+        // a neutral 0.5. Notable is a plain C# class, so `?.` is safe here (not a Unity object).
+        float aggression = citizenManager.GetLeader(winnerId)?.TraitAggression ?? 0.5f;
+        float chance     = (1f - aggression) * settings.PeaceAcceptChance;
+
+        // 0 or less turns war weariness off (and avoids dividing by zero)
+        if (settings.PeaceWearinessTicks > 0)
+            chance += (float)(_currentTick - startTick) / settings.PeaceWearinessTicks; // (float) stops integer division rounding down to 0
+
+        return Mathf.Clamp01(chance);
+    }
+
+    // Counts a city that loserId gave up to conquerorId in their current war (for peace offers).
+    private void CountCityLost(int loserId, int conquerorId)
+    {
+        int index = FindWar(loserId, conquerorId);
+        if (index < 0) return;
+
+        var war = _wars[index];
+        if (war.CivA == loserId) war.CitiesLostByA++;
+        else                     war.CitiesLostByB++;
     }
 
     private void ReviewArmyOrders()
