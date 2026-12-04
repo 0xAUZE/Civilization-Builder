@@ -1,0 +1,32 @@
+# Line-ending rules for this repo. These override your Git install's "autocrlf=true"
+# setting, which is what printed the "LF will be replaced by CRLF" warnings.
+
+# Default: Git decides if a file is text or binary. Text files use LF line endings,
+# both in the repo and on disk. Unity, Visual Studio and Claude all handle LF fine.
+* text=auto eol=lf
+
+# Unity's own files are text (YAML), even when Git might not guess that.
+*.unity       text eol=lf
+*.prefab      text eol=lf
+*.asset       text eol=lf
+*.meta        text eol=lf
+*.mat         text eol=lf
+*.controller  text eol=lf
+*.anim        text eol=lf
+*.shadergraph text eol=lf
+*.inputactions text eol=lf
+*.scenetemplate text eol=lf
+
+# Binary files: never change their bytes, and don't show text diffs for them.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.psd  binary
+*.tga  binary
+*.ttf  binary
+*.otf  binary
+*.wav  binary
+*.mp3  binary
+*.ogg  binary
+*.fbx  binary
+*.dll  binary
