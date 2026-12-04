@@ -190,6 +190,30 @@ Canvas
     - **Peace only buys one truce.** Both peaces involving the big kingdom were followed by a new war 2–4 ticks after the 1,000-tick truce expired.
     - **Mustering is all or nothing.** The big kingdom raised 498 soldiers (25%) against a rebel of 64 people with no soldiers, and famine and plague followed.
     - The user plans **economies** (trade) next, which should pacify kingdoms that hold a truce. A longer truce, a smaller war share, or mustering in proportion to the enemy remain options if that is not enough.
+
+### Stage 3: Crossing water (plan approved 2026-11-17; comes before economies)
+- **User decisions:**
+  - **Harbour first.** A coastal city builds a harbour for a one-time Production cost. Only harbour cities launch boats, each costing Production and build time.
+  - A kingdom colonises when its island is **full or crowded** (only poor land left) and it has enough people.
+  - **Visible boats** sail tile by tile on sea routes.
+  - **Sea battles:** soldiers aboard fight under the land rules. A boat whose soldiers all die sinks with everyone aboard, and an unarmed settler boat caught by an armed enemy boat sinks.
+  - **Settlers found a city at once:** a party of about 10% of the port, at least 10 people.
+  - **Boats are reused.** An army's boats wait offshore to bring it home.
+  - War may be declared on **anyone reachable by sea**. Settlers come first, then armies.
+- **Design:**
+  - PathSystem gains a sea layer: the same route-map code and cache, with sea-body labels, `GetSeaStep`, `CanSail` and `CoastSpots`.
+  - Passengers stay citizen slots: new `AgentState` values `Boarding` and `Aboard`, with no struct growth. Aboard citizens keep their tile on the boat's tile, so the battle pass handles sea battles.
+  - A new `Naval/` folder holds `Boat`, `BoatSystem` (the only owner of boats; ticks after WarSystem) and `BoatRenderer`.
+  - Harbours are City fields set through `CitySystem.SetHarbour`.
+- **Phases:**
+  - **3A:** sea routes, harbours and boats, with no AI.
+  - **3B:** the colonisation AI (`NavalStrategy`), `CitySystem.FoundColony`, and fixes for kingdoms that span islands (districts prefer the same island, walk-home trips aim at a city on the same landmass, defection when there's no own land on that landmass, relocation only for one-city kingdoms, a `RescueTeleports` counter).
+  - **3C:** overseas war: `HasRoute` by land or sea, convoys that board, sail, land, wait offshore and re-embark, sinking, and the AI building transports.
+  - **3D:** events, UI, balance soak and docs.
+- **3A team split (contract first):**
+  - Opus A: `PathSystem` sea layer.
+  - Opus B: `Boat`, `BoatSystem` and the passenger API.
+  - Sonnet C: `BoatRenderer` and the renderer tweaks.
 - **Workflow agreed with the user:** Sonnet sub-agent for lookups; Opus sub-agent proposes code read-only and hands it back; the main session reviews every line, sends errors back to Opus, applies what passes, then compiles and tests in Play mode and stops Play mode when done.
 
 ---

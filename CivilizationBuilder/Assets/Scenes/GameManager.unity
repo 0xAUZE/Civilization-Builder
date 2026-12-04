@@ -1647,6 +1647,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CityRenderer
   citySystem: {fileID: 1570943752}
+  civManager: {fileID: 0}
   sortingOrder: 4
 --- !u!4 &1970670277
 Transform:
