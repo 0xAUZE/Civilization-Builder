@@ -9,15 +9,21 @@ public class CivilizationManager : MonoBehaviour
     [SerializeField] private GameSettings      settings;
     [SerializeField] private WorldMap          worldMap;
     [SerializeField] private CitizenManager    citizenManager;
-    [SerializeField] private WarSystem         warSystem; // optional: borrowed from GameManager if empty
+    [SerializeField] private WarSystem         warSystem;  // optional: borrowed from GameManager if empty
+    [SerializeField] private CitySystem        citySystem; // optional: the AI's naval step and relocation check
+    [SerializeField] private BoatSystem        boatSystem; // optional: harbours, boats, colonies
+    [SerializeField] private PathSystem        pathSystem; // optional: colony sites (landmasses, sea bodies)
 
     private readonly List<Civilization> _civs = new();
 
     // Looked up on the first tick, not in Initialize: GameManager initializes this system
     // before WarSystem, and the lookup only needs the component to exist. Cached as bools so
     // Unity's overloaded null check isn't repeated every tick.
-    private bool _warSystemResolved;
+    private bool _systemsResolved;
     private bool _hasWarSystem;
+    private bool _hasCitySystem;
+    private bool _hasBoatSystem;
+    private bool _hasPathSystem;
 
     // 12 distinct civ colors; index wraps for any civs beyond this count (including rebellions)
     private static readonly Color[] CivColors =
@@ -149,22 +155,43 @@ public class CivilizationManager : MonoBehaviour
     private void OnTick(TickEvent e)
     {
         if (_civs.Count == 0) return;
-        if (!_warSystemResolved) ResolveWarSystem();
+        if (!_systemsResolved) ResolveOptionalSystems();
 
         var civ = _civs[e.TickCount % _civs.Count];
-        // Pass a real null when there is no WarSystem, so CivAI's check is unambiguous
+        // Pass a real null for each missing system, so CivAI's checks are unambiguous
         if (!civ.IsCollapsed)
-            civ.AI.Tick(e.TickCount, worldMap, this, _hasWarSystem ? warSystem : null, settings, citizenManager);
+            civ.AI.Tick(e.TickCount, worldMap, this, _hasWarSystem ? warSystem : null, settings, citizenManager,
+                        _hasCitySystem ? citySystem : null,
+                        _hasBoatSystem ? boatSystem : null,
+                        _hasPathSystem ? pathSystem : null);
     }
 
-    private void ResolveWarSystem()
+    // Fills empty optional slots on the first tick: every simulation system sits on the
+    // WorldSystem GameObject with this one, so GetComponent finds it; GameManager's properties
+    // are the second fallback. Cached as bools so Unity's null check isn't repeated every tick.
+    private void ResolveOptionalSystems()
     {
-        _warSystemResolved = true;
+        _systemsResolved = true;
+
         if (warSystem == null && GameManager.Instance != null)
             warSystem = GameManager.Instance.WarSystem;
         _hasWarSystem = warSystem != null;
         if (!_hasWarSystem)
             Debug.LogWarning("CivilizationManager: no WarSystem found; kingdoms will never declare war.");
+
+        if (citySystem == null) citySystem = GetComponent<CitySystem>();
+        if (pathSystem == null) pathSystem = GetComponent<PathSystem>();
+        if (pathSystem == null && GameManager.Instance != null)
+            pathSystem = GameManager.Instance.PathSystem;
+        if (boatSystem == null) boatSystem = GetComponent<BoatSystem>();
+        if (boatSystem == null && GameManager.Instance != null)
+            boatSystem = GameManager.Instance.BoatSystem;
+
+        _hasCitySystem = citySystem != null;
+        _hasPathSystem = pathSystem != null;
+        _hasBoatSystem = boatSystem != null;
+        if (!_hasCitySystem || !_hasPathSystem || !_hasBoatSystem)
+            Debug.LogWarning("CivilizationManager: CitySystem, PathSystem or BoatSystem not found; kingdoms will never build harbours or send colonists.");
     }
 
     public void Initialize()
@@ -230,6 +257,23 @@ public class CivilizationManager : MonoBehaviour
         // Same claim pattern as SpawnNewCiv
         ClaimTile(civ, newCapital);
         foreach (var neighbor in worldMap.GetPassableNeighbors(newCapital))
+            if (worldMap.GetTile(neighbor)?.OwnerCivId == -1)
+                ClaimTile(civ, neighbor);
+    }
+
+    // Claims a colony's landing tile and its free walkable neighbours for civ: the same claim
+    // pattern as SpawnNewCiv, publishing CivExpandedEvent per tile. Called only by
+    // CitySystem.FoundColony, which sets its guard first, so CitySystem doesn't district these
+    // tiles or found a city on them before the colony city exists.
+    public void ClaimColony(Civilization civ, Vector2Int tile)
+    {
+        if (civ == null || civ.IsCollapsed) return;
+        var info = worldMap.GetTile(tile);
+        if (info == null || info.Data == null || !info.Data.IsLand || info.OwnerCivId >= 0) return;
+
+        ClaimTile(civ, tile);
+        // Only unclaimed passable neighbours — never another kingdom's land
+        foreach (var neighbor in worldMap.GetPassableNeighbors(tile))
             if (worldMap.GetTile(neighbor)?.OwnerCivId == -1)
                 ClaimTile(civ, neighbor);
     }

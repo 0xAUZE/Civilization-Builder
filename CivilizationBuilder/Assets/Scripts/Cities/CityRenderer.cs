@@ -43,17 +43,20 @@ public class CityRenderer : MonoBehaviour
         public GameObject     Bar;             // null until the city is first besieged
         public SpriteRenderer BarFillRenderer; // tinted with the capturing kingdom's colour
         public Transform      BarFill;         // X scale = capture progress
+        public GameObject     Harbour;         // null until the city first has a harbour; NOT a child of the marker
     }
 
     // City.Id → what's drawn for it
     private readonly Dictionary<int, CityView> _views = new();
     private Sprite _markerSprite;
     private Sprite _barSprite;
+    private Sprite _harbourSprite;
 
     private void Awake()
     {
         _markerSprite = BuildMarkerSprite();
         _barSprite    = BuildBarSprite();
+        _harbourSprite = BuildHarbourSprite();
 
         // Fallback so the scene works without wiring; runs once, never per frame
         if (civManager == null) civManager = FindAnyObjectByType<CivilizationManager>();
@@ -72,6 +75,11 @@ public class CityRenderer : MonoBehaviour
             Destroy(_barSprite.texture);
             Destroy(_barSprite);
         }
+        if (_harbourSprite != null)
+        {
+            Destroy(_harbourSprite.texture);
+            Destroy(_harbourSprite);
+        }
     }
 
     private void LateUpdate()
@@ -88,6 +96,8 @@ public class CityRenderer : MonoBehaviour
                 {
                     // The siege bar is a child of the marker, so this destroys it too
                     Destroy(view.Marker.gameObject);
+                    // The harbour marker sits on a different tile, so it is not a child and must go separately
+                    if (view.Harbour != null) Destroy(view.Harbour);
                     _views.Remove(city.Id);
                 }
                 continue;
@@ -114,6 +124,7 @@ public class CityRenderer : MonoBehaviour
             view.Marker.transform.position = new Vector3(city.Tile.x + 0.5f, city.Tile.y + 0.5f, 0f);
 
             UpdateSiegeBar(view, city);
+            UpdateHarbour(view, city);
         }
     }
 
@@ -179,6 +190,60 @@ public class CityRenderer : MonoBehaviour
         sr.color        = color;
         sr.sortingOrder = order;
         return sr;
+    }
+
+    // Shows a small dark-blue marker on the harbour's coast tile; created the first time the city has a harbour
+    private void UpdateHarbour(CityView view, City city)
+    {
+        if (!city.HasHarbour)
+        {
+            // Common path for every city without a harbour: one null check, SetActive only on change
+            if (view.Harbour != null && view.Harbour.activeSelf) view.Harbour.SetActive(false);
+            return;
+        }
+
+        if (view.Harbour == null)
+        {
+            var go = new GameObject($"Harbour_{city.Name}");
+            go.transform.SetParent(transform, false); // parent is this renderer, NOT the city marker (different tile)
+
+            var sr          = go.AddComponent<SpriteRenderer>();
+            sr.sprite       = _harbourSprite;
+            sr.sortingOrder = sortingOrder;
+            view.Harbour    = go;
+        }
+        else if (!view.Harbour.activeSelf)
+        {
+            view.Harbour.SetActive(true);
+        }
+
+        // Re-applied every frame, like the city marker, in case the harbour is rebuilt elsewhere
+        view.Harbour.transform.position = new Vector3(city.HarbourTile.x + 0.5f, city.HarbourTile.y + 0.5f, 0f);
+    }
+
+    // 6×6 dark-blue square with a 1-texel pale border so it reads against both land and sea.
+    private static Sprite BuildHarbourSprite()
+    {
+        const int size = 6;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point,
+            wrapMode   = TextureWrapMode.Clamp,
+        };
+
+        var pixels = new Color32[size * size];
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            bool border = x == 0 || y == 0 || x == size - 1 || y == size - 1;
+            pixels[y * size + x] = border ? new Color32(220, 235, 255, 255)
+                                          : new Color32(15, 40, 120, 255);
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply();
+
+        // 0.45 tiles wide
+        return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size / 0.45f);
     }
 
     // 8×8 white square with a 1-texel black border; SpriteRenderer.color tints the white part.

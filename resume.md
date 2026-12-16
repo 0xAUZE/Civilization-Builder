@@ -4,13 +4,13 @@
 
 ---
 
-## Current State (2026-11-17)
+## Current State (2026-12-15)
 
 **All original phases (1–10) are complete, and the scene matches the code.** Scene wiring was finished and verified in Play mode; `Docs/scene-wiring-checklist.md` is now a historical record.
 
-Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, ruler-driven corruption with kings and princes who die of old age, pathfinding (Stage 1), and physical war with marching armies, battles, city capture and peace offers (Stage 2, complete).
+Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, ruler-driven corruption with kings and princes who die of old age, pathfinding (Stage 1), physical war with marching armies, battles, city capture and peace offers (Stage 2, complete), and crossing water: harbours, boats, sea colonies, overseas war and sea battles (Stage 3, 3A–3D applied and tested 2026-12-15, **not committed**).
 
-**Next candidates:** economies (the user expects trade between kingdoms to keep peace after a truce, see Stage 2D), the boom-and-bust starvation cycle (own session), and pathfinding Stage 3 (crossing water; needs a design session). Open balance questions are listed under "Known balance notes".
+**Next candidates:** commit Stage 3 (ask the user), then economies (the user expects trade between kingdoms to keep peace after a truce, see Stage 2D; it also gives Production a use), the boom-and-bust starvation cycle (own session), and the Stage 3 balance questions below. Open balance questions are listed under "Known balance notes".
 
 ---
 
@@ -27,7 +27,8 @@ Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no a
 | Camera pan/zoom/hover | `World/WorldMapController.cs` | Update-driven, not tick |
 | Civ data + lifecycle | `Civilization/Civilization.cs`, `CivilizationManager.cs` | Player-spawned only; also `SpawnSecessionCiv`, `RelocateCiv` |
 | AI | `Civilization/AI/` — `CivAI`, `ExpansionStrategy`, `DiplomacyStrategy`, `RelocationStrategy` | Order: relocate → war → expand → declare war |
-| War | `War/WarSystem.cs` | Wars, truces, stalemates, peace offers, army orders, battles, sieges, captures |
+| War | `War/WarSystem.cs` | Wars, truces, stalemates, peace offers, army orders (land and overseas), battles, sieges, captures |
+| Naval | `Naval/` — `Boat`, `BoatSystem`, `BoatRenderer`; `Civilization/AI/NavalStrategy.cs` | Harbours, boats, colony voyages, convoys, sea battles |
 | Resources | `Resources/ResourceSystem.cs` | Yields × job staffing − food upkeep |
 | Eras | `Eras/EraSystem.cs`, `EraDefinition.cs` | Stone Age, Bronze Age assets |
 | Collapse | `Collapse/CollapseSystem.cs` | Extinction + conquest only |
@@ -40,7 +41,7 @@ Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no a
 
 ### Events in GameEvents.cs
 
-`TickEvent`, `CivExpandedEvent`, `CivTileLostEvent`, `CivRelocatedEvent`, `CivTrappedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `PeaceMadeEvent` (with `SuitorCivId`), `PeaceRefusedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `CityFoundedEvent`, `CitySecededEvent`, `CityJoinedRebellionEvent`, `CityLostEvent`, `CityCapturedEvent`, `SiegeBegunEvent`, `CapitalMovedEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `PrinceDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `PlacementModeChangedEvent`, `CivSelectedEvent`, `NewCivSpawnedEvent`, `GodPowerUsedEvent`
+`TickEvent`, `CivExpandedEvent`, `CivTileLostEvent`, `CivRelocatedEvent`, `CivTrappedEvent`, `WarDeclaredEvent`, `WarEndedEvent`, `PeaceMadeEvent` (with `SuitorCivId`), `PeaceRefusedEvent`, `CivCollapsedEvent`, `EraAdvancedEvent`, `DisasterEvent`, `RebellionEvent`, `CityFoundedEvent`, `CitySecededEvent`, `CityJoinedRebellionEvent`, `CityLostEvent`, `CityCapturedEvent`, `SiegeBegunEvent`, `CapitalMovedEvent`, `ResourcesTickedEvent`, `CitizenPromotedEvent`, `LeaderDiedEvent`, `PrinceDiedEvent`, `CitizenFeudEvent`, `CitizenConvertedEvent`, `CitizenMigratedEvent`, `PlacementModeChangedEvent`, `CivSelectedEvent`, `NewCivSpawnedEvent`, `GodPowerUsedEvent`, `HarbourBuiltEvent`, `ColonyShipSailedEvent`, `ArmySailedEvent`, `ArmyLandedEvent`, `BoatSunkEvent` (`CityFoundedEvent` has `IsColony`)
 
 ---
 
@@ -54,11 +55,12 @@ Grid
  └─ HoverOverlay     — hover highlight (Order 2)
 WorldSystem         — WorldMap, WorldGenerator, WorldRenderer, PathSystem, CivilizationManager,
                       CitizenManager, CitySystem, ResourceSystem, EraSystem,
-                      WarSystem, CollapseSystem, DisasterSystem, GodPowerSystem,
+                      WarSystem, BoatSystem, CollapseSystem, DisasterSystem, GodPowerSystem,
                       MapInputHandler, CivPlacementController
 WorldMapController  — standalone
 CitizenRenderer     — standalone (sorting order 3)
-CityRenderer        — standalone (markers at sorting order 4)
+CityRenderer        — standalone (markers at sorting order 4; harbour markers too)
+BoatRenderer        — standalone (one SpriteRenderer per boat)
 Canvas
  ├─ GodPowerUI, EventLogUI, CivInfoPanel, WorldOverview, CivPlacementUI
  └─ Dock             — DockController
@@ -215,6 +217,19 @@ Canvas
   - Opus B: `Boat`, `BoatSystem` and the passenger API.
   - Sonnet C: `BoatRenderer` and the renderer tweaks.
 - **Workflow agreed with the user:** Sonnet sub-agent for lookups; Opus sub-agent proposes code read-only and hands it back; the main session reviews every line, sends errors back to Opus, applies what passes, then compiles and tests in Play mode and stops Play mode when done.
+- **Status (2026-12-15): 3A–3D all applied, compiled clean and tested in Play mode. Nothing from Stage 3 is committed yet.** The sea layer itself was committed earlier (e3b98a0).
+  - **3A:** harbours (`BoatSystem.TryBuildHarbour`, `CitySystem.SetHarbour`, a coast tile in the city's district within `HarbourMaxDistance`), boats built over `BoatBuildTicks`, `Dispatch` → board → sail → disembark → return → dock. Boats are re-homed or scrapped when their harbour is lost and scrapped when their kingdom collapses. Test: 5 passengers boarded, sailed to another island, landed and the boat docked again, with no passenger/boat tile desync; 500-tick regression clean.
+  - **3B:** a crowded kingdom (only poor land left, `ColonyPoorLandScore`) with people to spare builds a harbour where the sea leads to a colony site, then launches a settler boat (`ColonistShare`, `ColonistMin`). `ArriveColony` re-checks the site, re-picks once, or turns back; `CitySystem.FoundColony` makes the city with the party's founder as prince and a `ColonyFoundingLoyaltyBonus`. Cross-island fixes: districts prefer the same island, walk-home and migration aim at a city on the citizen's landmass, defection when the old kingdom holds no land on that island, relocation only for one-city kingdoms, the `RescueTeleports` counter. Peacetime fleet top-up keeps `FleetSizePerHarbour` boats per harbour.
+  - **3C:** `WarSystem.HasRoute` (land, or sea from a working harbour of either side). Armies prefer land targets; with none they go overseas from the nearest harbour on their landmass whose sea reaches the target (`FindOverseasTarget`), with no more soldiers than the docked boats carry (`DeployArmy` overload, `BoatSystem.LaunchConvoy`). Transports land March soldiers at the coast spot nearest the target and wait offshore; soldiers heading home with no land route call `RequestPickup`, the boat re-embarks them (quiet for 10 ticks, full, or `ReembarkTimeoutTicks` 80) and sails home. Recall at sea turns a convoy round; a convoy cancelled while loading calls `WarSystem.CancelArmyOrder`. No reinforcements overseas; an army abroad only retargets on the island it stands on. Sea battles (`ResolveSeaBattles`): a boat whose soldiers all died fighting sinks with everyone aboard; an unarmed boat beside an armed enemy boat sinks. AI: sea neighbours count for war when the kingdom has a harbour; `WarNavalAction` builds a harbour that reaches a sea-only enemy, then transports; Incite War tries land neighbours, then anyone across the sea.
+  - **3D:** five naval events with event-log lines (colony foundings say "founds the colony"); Civ panel "Fleet: N ships (M at sea, K building)" plus "[harbour]" and "[overseas]" tags on city lines.
+  - **Fix found in the soak (main session, not through the Opus loop):** releasing a passenger who was already aboard left them standing on the boat's water tile, so a convoy cancelled while loading (peace) dropped a whole boatload into the sea for the rescue. `BoatSystem.ReleaseOne` now puts aboard passengers ashore on the home harbour tile or the landing beach when the boat lies beside one. Rescues in the first 1,000 ticks went from 33 to 6.
+  - **Tests:** two kingdoms on two islands, war declared without force: harbours and transports built, 21 convoys sailed, landings, sieges and 4+ captures, peace, every boat home and docked within 100 ticks, nobody left aboard or on orders. Four-kingdom soak, normal settings, 3,000 ticks: 0.43 → 0.77 ms per tick average, 9.5 ms worst, console clean, 198 convoys, 265 landings, 36 captures, 79 boats sunk (all armed boats lost in landing fights, 0 unarmed), 11 harbours, 9 colony ships.
+- **Stage 3 balance questions (open; for the user):**
+  - **Churn after tick 1,000:** 69 wars, 20 secessions and 18 collapses by tick 3,000 (24 kingdoms ever). Sea routes make every kingdom with a harbour a possible enemy, and war feeds the secession loop described under "Known balance notes". Options: a longer truce, a harbour required on both sides, or waiting for economies.
+  - **Production has no sink:** stockpiles reach 60,000–90,000 by tick 1,000 and 200,000–420,000 by 3,000, so harbour (400) and boat (120) costs never bind. Raising them changes little until Production has other uses.
+  - **Landing under fire is costly:** convoys hold on a battle tile beside a defended shore until their soldiers are dead (79 boats lost in one soak), and the AI keeps sending more. A boat could instead push on to its landing dock, or refuse a beach next to enemy soldiers.
+  - **Rescues still happen (about 14 per 1,000 ticks late in a churning game):** mostly residents of a captured or seceded overseas city and soldiers on a boat scrapped at sea after its home harbour fell. All legitimate fallbacks, but visible as teleports.
+  - From the 3C agent: a convoy passing an enemy harbour can sink its whole docked fleet (rule 2 covers moored boats); `DefectCitizens` and `FindNearestCity` use `TileInfo.IslandId` while movement uses PathSystem landmasses, which can strand a loyal resident on an island split by mountains.
 
 ---
 

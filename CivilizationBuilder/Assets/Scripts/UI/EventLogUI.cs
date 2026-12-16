@@ -40,6 +40,11 @@ public class EventLogUI : MonoBehaviour
         EventBus.Subscribe<CivTrappedEvent>(OnCivTrapped);
         EventBus.Subscribe<SiegeBegunEvent>(OnSiegeBegun);
         EventBus.Subscribe<CapitalMovedEvent>(OnCapitalMoved);
+        EventBus.Subscribe<HarbourBuiltEvent>(OnHarbourBuilt);
+        EventBus.Subscribe<ColonyShipSailedEvent>(OnColonyShipSailed);
+        EventBus.Subscribe<ArmySailedEvent>(OnArmySailed);
+        EventBus.Subscribe<ArmyLandedEvent>(OnArmyLanded);
+        EventBus.Subscribe<BoatSunkEvent>(OnBoatSunk);
     }
 
     private void OnDestroy()
@@ -64,6 +69,11 @@ public class EventLogUI : MonoBehaviour
         EventBus.Unsubscribe<CivTrappedEvent>(OnCivTrapped);
         EventBus.Unsubscribe<SiegeBegunEvent>(OnSiegeBegun);
         EventBus.Unsubscribe<CapitalMovedEvent>(OnCapitalMoved);
+        EventBus.Unsubscribe<HarbourBuiltEvent>(OnHarbourBuilt);
+        EventBus.Unsubscribe<ColonyShipSailedEvent>(OnColonyShipSailed);
+        EventBus.Unsubscribe<ArmySailedEvent>(OnArmySailed);
+        EventBus.Unsubscribe<ArmyLandedEvent>(OnArmyLanded);
+        EventBus.Unsubscribe<BoatSunkEvent>(OnBoatSunk);
     }
 
     private void BuildUI()
@@ -173,8 +183,11 @@ public class EventLogUI : MonoBehaviour
         Log($"<color=#DDAAFF>God: {e.PowerName}</color> upon {target}");
     }
 
+    // Settlers who came by sea get the "colony" wording
     private void OnCityFounded(CityFoundedEvent e) =>
-        Log($"{e.FounderName} founds <color=#AADDFF>{e.CityName}</color> for {CivName(e.CivId)}");
+        Log(e.IsColony
+            ? $"{e.FounderName} founds the colony <color=#AADDFF>{e.CityName}</color> for {CivName(e.CivId)}"
+            : $"{e.FounderName} founds <color=#AADDFF>{e.CityName}</color> for {CivName(e.CivId)}");
 
     // Replaces the old RebellionEvent line — a secession always publishes both events,
     // and this one carries the city and prince names.
@@ -209,4 +222,33 @@ public class EventLogUI : MonoBehaviour
 
     private void OnCivTrapped(CivTrappedEvent e) =>
         Log($"<color=#FF9944>{CivName(e.CivId)}</color> is trapped in the mountains");
+
+    // ── Naval ─────────────────────────────────────────────────────────────────
+
+    private void OnHarbourBuilt(HarbourBuiltEvent e) =>
+        Log($"<color=#66CCFF>{CivName(e.CivId)}</color> builds a harbour at {e.CityName}");
+
+    private void OnColonyShipSailed(ColonyShipSailedEvent e) =>
+        Log($"<color=#66CCFF>{CivName(e.CivId)}</color> sends {e.Settlers:N0} settlers to sea from {e.PortName}");
+
+    private void OnArmySailed(ArmySailedEvent e) =>
+        Log($"<color=#FF9944>{CivName(e.CivId)}</color>'s army sails from {e.HomeCityName} for " +
+            $"{e.TargetCityName} of {CivName(e.TargetCivId)} ({e.Soldiers:N0} soldiers)");
+
+    private void OnArmyLanded(ArmyLandedEvent e) =>
+        Log($"<color=#FF6666>{CivName(e.CivId)}</color> lands {e.Soldiers:N0} soldiers near " +
+            $"{e.TargetCityName} of {CivName(e.TargetCivId)}");
+
+    // Armed ship: warship wording. Unarmed: settlers lost, or an empty hull. " by X" is dropped when the sinker is unknown.
+    private void OnBoatSunk(BoatSunkEvent e)
+    {
+        string by = e.SunkByCivId >= 0 ? $" by {CivName(e.SunkByCivId)}" : "";
+        string civ = CivName(e.CivId);
+        if (e.WasArmed)
+            Log($"<color=#888888>A warship of {civ} is sunk{by} — {e.PassengersLost:N0} drowned</color>");
+        else if (e.PassengersLost > 0)
+            Log($"<color=#888888>A {civ} ship is sunk{by} — {e.PassengersLost:N0} settlers lost</color>");
+        else
+            Log($"<color=#888888>An empty {civ} ship is sunk{by}</color>");
+    }
 }

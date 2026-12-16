@@ -109,6 +109,7 @@ public class CitizenRenderer : MonoBehaviour
             // `ref readonly` reads the struct in place instead of copying all its fields
             ref readonly Citizen c = ref slots[i];
             if (!c.Alive) continue;
+            if (c.State == (byte)AgentState.Aboard) continue; // inside a boat: the boat sprite represents them
 
             float x = Mathf.Lerp(c.PrevX, c.PosX, t);
             float y = Mathf.Lerp(c.PrevY, c.PosY, t);

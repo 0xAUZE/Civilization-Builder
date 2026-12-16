@@ -183,6 +183,20 @@ UITheme **Font** slot empty — TMP falls back to LiberationSans SDF automatical
 
 ---
 
+## Naval: a released passenger must not be left on water
+
+Citizens aboard a boat stand on the boat's water tile. The first version of `BoatSystem.ReleaseAll` only reset their state to Idle, which was fine for people still walking to the boat but left anyone already aboard standing in the sea. Nothing failed loudly: the walk-home rescue teleported them, and it only showed up as a jump in `CitizenManager.RescueTeleports` (33 in 1,000 ticks, mostly a whole convoy dropped when peace cancelled it while loading). The fix (`BoatSystem.ReleaseOne`) puts aboard passengers ashore beside the boat.
+
+**Lesson:** whenever a state flag is the only thing keeping an entity somewhere it normally can't be (a citizen on water), every exit from that state has to move it as well. A fallback like the rescue can hide this kind of bug, so keep a counter on fallbacks and look into any jump in it.
+
+---
+
+## Testing: the MCP history replay runs the wrong entry
+
+`execute_code` with `action: replay, index: 0` replays history entry 0, which can be a script from an earlier session, not the last one run. It once seeded citizens into a half-built kingdom mid-test. Send the code again rather than replaying it.
+
+---
+
 ## WorldMap: approved SetOwner callers
 
 Only these systems may call `WorldMap.SetOwner()`:

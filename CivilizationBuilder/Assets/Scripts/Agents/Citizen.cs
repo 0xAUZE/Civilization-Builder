@@ -57,4 +57,6 @@ public enum AgentState : byte
     Working   = 1,
     Migrating = 2,
     Feuding   = 3,
+    Boarding  = 4, // walking to a boat's pickup tile (BoatSystem assigned them to a boat)
+    Aboard    = 5, // on a boat: TileX/TileY is the boat's water tile and Pos is the boat's Pos
 }

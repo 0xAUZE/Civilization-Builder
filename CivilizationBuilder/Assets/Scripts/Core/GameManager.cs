@@ -18,6 +18,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private CitizenManager  citizenManager;
     [SerializeField] private PathSystem      pathSystem;
     [SerializeField] private WarSystem       warSystem;
+    [SerializeField] private BoatSystem      boatSystem;
 
     private void Awake()
     {
@@ -57,6 +58,13 @@ public class GameManager : MonoBehaviour
         else
             Debug.LogError("GameManager: the WarSystem slot is unassigned. Add a WarSystem component to WorldSystem and assign it here; kingdoms cannot go to war without it.");
 
+        // Right after WarSystem, so each tick boats move after the battle pass: a boat whose
+        // soldiers are fighting holds position, and that tick's deaths are already known
+        if (boatSystem != null)
+            boatSystem.Initialize();
+        else
+            Debug.LogError("GameManager: the BoatSystem slot is unassigned. Add a BoatSystem component to WorldSystem and assign it here; kingdoms cannot build harbours or boats without it.");
+
         resourceSystem.Initialize();
         eraSystem.Initialize();
         collapseSystem.Initialize();
@@ -75,5 +83,6 @@ public class GameManager : MonoBehaviour
     public TickSystem TickSystem => tickSystem;
     public PathSystem PathSystem => pathSystem;
     public WarSystem  WarSystem  => warSystem;
+    public BoatSystem BoatSystem => boatSystem;
     public CollapseSystem CollapseSystem => collapseSystem;
 }

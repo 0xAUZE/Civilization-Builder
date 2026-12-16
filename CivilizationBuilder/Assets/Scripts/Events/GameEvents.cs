@@ -130,9 +130,11 @@ public readonly struct CityFoundedEvent
     public readonly string     CityName;
     public readonly string     FounderName;
     public readonly Vector2Int Tile;
-    public CityFoundedEvent(int civId, string cityName, string founderName, Vector2Int tile)
+    public readonly bool       IsColony; // founded by settlers who came by sea
+    // `= false` makes the parameter optional, so the existing four-argument calls compile unchanged
+    public CityFoundedEvent(int civId, string cityName, string founderName, Vector2Int tile, bool isColony = false)
     {
-        CivId = civId; CityName = cityName; FounderName = founderName; Tile = tile;
+        CivId = civId; CityName = cityName; FounderName = founderName; Tile = tile; IsColony = isColony;
     }
 }
 
@@ -205,6 +207,67 @@ public readonly struct CapitalMovedEvent
     public readonly int    CivId;
     public readonly string CityName; // the new capital
     public CapitalMovedEvent(int civId, string cityName) { CivId = civId; CityName = cityName; }
+}
+
+// ── Naval ────────────────────────────────────────────────────────────────────
+
+// Published by BoatSystem.TryBuildHarbour when a city's harbour is founded.
+public readonly struct HarbourBuiltEvent
+{
+    public readonly int    CivId;
+    public readonly string CityName;
+    public HarbourBuiltEvent(int civId, string cityName) { CivId = civId; CityName = cityName; }
+}
+
+// Published by BoatSystem when a Colony boat sails with its settlers.
+public readonly struct ColonyShipSailedEvent
+{
+    public readonly int    CivId;
+    public readonly string PortName;
+    public readonly int    Settlers;
+    public ColonyShipSailedEvent(int civId, string portName, int settlers)
+    { CivId = civId; PortName = portName; Settlers = settlers; }
+}
+
+// Published by BoatSystem when the first boat of an army convoy sails.
+public readonly struct ArmySailedEvent
+{
+    public readonly int    CivId;
+    public readonly string HomeCityName;
+    public readonly int    TargetCivId;
+    public readonly string TargetCityName;
+    public readonly int    Soldiers;
+    public ArmySailedEvent(int civId, string homeCityName, int targetCivId, string targetCityName, int soldiers)
+    {
+        CivId = civId; HomeCityName = homeCityName; TargetCivId = targetCivId;
+        TargetCityName = targetCityName; Soldiers = soldiers;
+    }
+}
+
+// Published by BoatSystem when a transport boat lands its soldiers.
+public readonly struct ArmyLandedEvent
+{
+    public readonly int    CivId;
+    public readonly int    TargetCivId;
+    public readonly string TargetCityName;
+    public readonly int    Soldiers;
+    public ArmyLandedEvent(int civId, int targetCivId, string targetCityName, int soldiers)
+    {
+        CivId = civId; TargetCivId = targetCivId; TargetCityName = targetCityName; Soldiers = soldiers;
+    }
+}
+
+// Published by BoatSystem when a boat is sunk. SunkByCivId is -1 if unknown.
+public readonly struct BoatSunkEvent
+{
+    public readonly int  CivId;
+    public readonly int  SunkByCivId;
+    public readonly int  PassengersLost;
+    public readonly bool WasArmed;
+    public BoatSunkEvent(int civId, int sunkByCivId, int passengersLost, bool wasArmed)
+    {
+        CivId = civId; SunkByCivId = sunkByCivId; PassengersLost = passengersLost; WasArmed = wasArmed;
+    }
 }
 
 // ── Resource simulation ──────────────────────────────────────────────────────

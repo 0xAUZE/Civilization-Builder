@@ -120,6 +120,44 @@ public class GameSettings : ScriptableObject
     [Tooltip("Share of a city's soldiers who stay home as a garrison when its army marches")]
     [Range(0f, 1f)] public float ArmyGarrisonShare = 0.3f;
 
+    [Header("Naval")]
+    [Tooltip("Production a city pays, once, to build a harbour (rebuilding a dormant one costs the same)")]
+    public float HarbourProductionCost = 400f;
+    [Tooltip("Furthest a harbour's coast tile may be from its city, in tiles (a square around the city); it must also be in the city's own district")]
+    public int   HarbourMaxDistance = 3;
+    [Tooltip("Production one boat costs")]
+    public float BoatProductionCost = 120f;
+    [Tooltip("Ticks a new boat spends being built before it can sail")]
+    public int   BoatBuildTicks = 40;
+    [Tooltip("Most passengers one boat carries")]
+    public int   BoatCapacity = 20;
+    [Tooltip("Ticks a boat takes to sail one tile (1 = a tile per tick)")]
+    public int   BoatTicksPerTile = 1;
+    [Tooltip("Boats the AI keeps at each harbour in peacetime (used from Stage 3B)")]
+    public int   FleetSizePerHarbour = 2;
+    [Tooltip("Most boats, built or being built, one harbour may have")]
+    public int   MaxBoatsPerHarbour = 6;
+    [Tooltip("Ticks a boat waits for its passengers to reach the harbour; then it sails if enough are aboard, or gives up")]
+    public int   BoardingTimeoutTicks = 40;
+    [Tooltip("Share of the port city's population that sails to found a colony (clamped to ColonistMin … BoatCapacity)")]
+    [Range(0f, 1f)] public float ColonistShare = 0.1f;
+    [Tooltip("Fewest settlers a colony party may have; a port without this many free residents can't send one")]
+    public int   ColonistMin = 10;
+    [Tooltip("A kingdom counts as crowded when its best expansion tile scores below this (3 = only desert left)")]
+    public float ColonyPoorLandScore = 3f;
+    [Tooltip("Free land around a colony site is counted within this many tiles of the landing tile (a square)")]
+    public int   ColonySiteRadius = 2;
+    [Tooltip("Fewest unowned walkable land tiles within ColonySiteRadius for a colony site")]
+    public int   ColonySiteMinFreeTiles = 6;
+    [Tooltip("A colony site must be at least this far (straight line, in tiles) from every city of every kingdom")]
+    public float ColonySiteMinCityDistance = 4f;
+    [Tooltip("Loyalty-target bonus a new colony starts with; it fades by 1 each loyalty sweep")]
+    public float ColonyFoundingLoyaltyBonus = 20f;
+    [Tooltip("Most settler boats one kingdom may have loading or at sea at once")]
+    public int   MaxColonyVoyages = 1;
+    [Tooltip("Ticks an army's boats wait off the enemy coast for its soldiers to re-embark once they head home; stragglers are then left to the rescue")]
+    public int   ReembarkTimeoutTicks = 80;
+
     [Header("Citizens")]
     [Tooltip("Hard cap on total living citizens across all civs")]
     public int MaxCitizens = 10000;

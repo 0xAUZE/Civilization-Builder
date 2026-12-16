@@ -12,6 +12,7 @@ public class CitizenManager : MonoBehaviour
     [SerializeField] private CitySystem          citySystem; // loyalty targets + per-city aggregates
     [SerializeField] private PathSystem          pathSystem; // route maps for trips; optional (see Initialize)
     [SerializeField] private WarSystem           warSystem;  // army march targets; optional (see Initialize)
+    [SerializeField] private BoatSystem          boatSystem; // boat pickups for passengers; optional (see Initialize)
 
     private const byte  StartingLoyalty      = 60;  // newborns and placed citizens: mildly loyal
     private const byte  DefectorLoyalty      = 75;  // rebels start out keen on the king they chose
@@ -67,6 +68,21 @@ public class CitizenManager : MonoBehaviour
     // Same idea for army orders. Following one needs the WarSystem (march targets) and the
     // CitySystem (a soldier's home city), so this is true only when both are present.
     private bool _hasWarSystem;
+    // Same for boats: without a BoatSystem nobody is ever sent boarding, and anyone found
+    // Boarding falls back to Idle
+    private bool _hasBoatSystem;
+    // And for the CitySystem, which HomeAnchor reads on the movement path
+    private bool _hasCitySystem;
+
+    // How many times the off-own-land rescue has placed a citizen on their kingdom's nearest
+    // tile (an instant move, usually across water). A diagnostic: with colonies working it
+    // should stay near 0. `private set` = readable everywhere, writable only here.
+    public int RescueTeleports { get; private set; }
+
+    // Scratch for DefectCitizens: the islands where the old kingdom still owns land
+    private readonly HashSet<int> _fromIslands = new();
+    // Scratch for FindColonists: distance of each kept candidate, parallel to the result list
+    private readonly List<int> _colonistDist = new();
 
     // ── Name generation tables ────────────────────────────────────────────────
     private static readonly string[] Prefixes =
@@ -95,6 +111,12 @@ public class CitizenManager : MonoBehaviour
         if (warSystem == null && GameManager.Instance != null)
             warSystem = GameManager.Instance.WarSystem;
         _hasWarSystem = warSystem != null && citySystem != null;
+
+        // And for the BoatSystem, which GameManager initializes after WarSystem
+        if (boatSystem == null && GameManager.Instance != null)
+            boatSystem = GameManager.Instance.BoatSystem;
+        _hasBoatSystem = boatSystem != null;
+        _hasCitySystem = citySystem != null;
 
         _citizens  = new Citizen[settings.MaxCitizens];
         _freeSlots = new Stack<int>(settings.MaxCitizens);
@@ -133,7 +155,7 @@ public class CitizenManager : MonoBehaviour
         for (int i = 0; i < _slotHighWater; i++)
         {
             ref Citizen c = ref _citizens[i];
-            if (c.Alive) MoveCitizen(ref c, (uint)e.TickCount);
+            if (c.Alive) MoveCitizen(ref c, i, (uint)e.TickCount); // i = slot, for BoatSystem lookups
         }
 
         int end = Mathf.Min(_batchCursor + _batchSize, settings.MaxCitizens);
@@ -215,6 +237,11 @@ public class CitizenManager : MonoBehaviour
             return;
         }
 
+        // Boat passengers (walking to the harbour, or aboard) are out of city life until they step
+        // ashore: a job review could hand a boarder a workplace to walk off to, and a passenger at
+        // sea stands in no district anyway. Soldiers under orders were counted above, even at sea.
+        if (IsOnBoatTrip(c.State)) return;
+
         // Citizens standing outside their kingdom's districts (crossing foreign or unclaimed
         // land on a trip, or stranded) are skipped this sweep: their job and loyalty are left
         // as they are, and they are missing from their city's head-count until next time.
@@ -294,6 +321,9 @@ public class CitizenManager : MonoBehaviour
 
     private void UpdateCitizenState(ref Citizen c, uint tick)
     {
+        // The state roll below would overwrite Boarding/Aboard; BoatSystem owns those states
+        if (IsOnBoatTrip(c.State)) return;
+
         // Per-tick pseudo-random roll — unique per citizen per tick without Unity.Random calls.
         // Multiplying tick by a large prime avoids low-bit correlation between consecutive ticks.
         uint  r    = Hash(c.Seed ^ (tick * 2654435761u));
@@ -349,11 +379,17 @@ public class CitizenManager : MonoBehaviour
     //     a capital on a mountain) is placed on the nearest tile their kingdom owns.
     // With no PathSystem every route comes back Unreachable, which drops everyone onto the
     // older greedy step over owned tiles.
-    private void MoveCitizen(ref Citizen c, uint tick)
+    // Boat passengers: an Aboard citizen doesn't move here (BoatSystem carries them), and a
+    // Boarding citizen walks to their boat's pickup tile ahead of any other trip or order.
+    // `slot` is the citizen's index in _citizens, which BoatSystem keys passengers by.
+    private void MoveCitizen(ref Citizen c, int slot, uint tick)
     {
         // Last tick's position becomes the interpolation start, even if we stand still
         c.PrevX = c.PosX;
         c.PrevY = c.PosY;
+
+        // On a boat: BoatSystem moves them with it (MovePassengers), after this handler
+        if (c.State == (byte)AgentState.Aboard) return;
 
         // Mid-step: keep walking. Decisions wait until they reach the tile, so a slow step is
         // never abandoned halfway with the dot left between tiles.
@@ -369,9 +405,13 @@ public class CitizenManager : MonoBehaviour
         if (c.Job == CitizenJob.Soldier && _hasWarSystem &&
             warSystem.IsBattleTile(new Vector2Int(c.TileX, c.TileY), c.CivId)) return;
 
+        // Walking to a boat outranks everything below, army orders included. If the trip fails
+        // (no boat waiting, no route) WalkToBoat sets them Idle and they carry on as usual.
+        if (c.State == (byte)AgentState.Boarding && WalkToBoat(ref c, slot, tick)) return;
+
         // Army orders outrank every trip below (migrating, commuting, heading home). Almost
         // everyone has no order, so for them this costs one byte compare.
-        if (c.Order != (byte)ArmyOrder.None && FollowOrder(ref c, tick)) return;
+        if (c.Order != (byte)ArmyOrder.None && FollowOrder(ref c, slot, tick)) return;
 
         var  here      = new Vector2Int(c.TileX, c.TileY);
         bool onOwnLand = IsOwnedBy(here, c.CivId);
@@ -391,12 +431,20 @@ public class CitizenManager : MonoBehaviour
         // ── Choose a trip destination, if this citizen has somewhere to be ──
         bool hasDest = false;
         var  dest    = here;
-        if (c.State == (byte)AgentState.Migrating && civ != null && IsOwnedBy(civ.Capital, c.CivId))
+        bool migrating = c.State == (byte)AgentState.Migrating && civ != null;
+        // `out var anchor` declares the variable inline; it is only meaningful when this returns true
+        if (migrating && TryGetHomeAnchor(civ, here, out var anchor))
         {
-            // Migrants head for the capital. A capital the kingdom no longer owns is skipped:
-            // the trip would end on foreign soil and bounce off the rescue below.
+            // Migrants head for the capital, or for their own landmass's nearest city when the
+            // capital is across the sea (see TryGetHomeAnchor)
             hasDest = true;
-            dest    = civ.Capital;
+            dest    = anchor;
+        }
+        else if (migrating && onOwnLand && _hasPathSystem)
+        {
+            // No city of theirs on this landmass to migrate to: stay put, rather than walk into
+            // a route that doesn't exist and get rescued across the sea
+            return;
         }
         else if (hasWork && (!nearWork || !onOwnLand))
         {
@@ -413,7 +461,10 @@ public class CitizenManager : MonoBehaviour
             // below sends them out again.
             if (civ == null || civ.Territory.Count == 0) return;
             hasDest = true;
-            dest    = civ.Capital;
+            // The capital, or the nearest own city on this landmass. With neither, TryGetHomeAnchor
+            // leaves `dest` as the capital; the route then comes back Unreachable and the rescue
+            // below places them on their kingdom's nearest tile, as before.
+            TryGetHomeAnchor(civ, here, out dest);
         }
 
         if (hasDest)
@@ -437,6 +488,7 @@ public class CitizenManager : MonoBehaviour
                 // The rescue for another landmass, a mountain, or a capital on a mountain:
                 // instant placement on the nearest tile the kingdom owns
                 if (civ == null || civ.Territory.Count == 0) return;
+                RescueTeleports++;
                 PlaceOnTile(ref c, FindNearestOwnedTile(civ, here), tick);
                 return;
             }
@@ -489,7 +541,8 @@ public class CitizenManager : MonoBehaviour
     // One tick of an army order. Returns true when the order used the tick (a step, a wait for
     // a route map, or holding position); false when the order is over and the citizen should
     // carry on with MoveCitizen's ordinary logic this same tick.
-    private bool FollowOrder(ref Citizen c, uint tick)
+    // `slot` is passed so a soldier stranded overseas can ask BoatSystem for a pickup.
+    private bool FollowOrder(ref Citizen c, int slot, uint tick)
     {
         var  here = new Vector2Int(c.TileX, c.TileY);
         // Same roll MoveCitizen makes; here it only salts the step timing and landing spot
@@ -543,7 +596,13 @@ public class CitizenManager : MonoBehaviour
             return true;
         }
         if (back == PathStep.Pending) return true;
-        // No route home: stand down and let the ordinary logic (including the rescue for
+
+        // No land route home: an army overseas. Ask for one of its boats waiting off this
+        // coast. BoatSystem makes him Boarding (Order stays Return) and WalkToBoat takes him
+        // to the beach from next tick.
+        if (_hasBoatSystem && boatSystem.RequestPickup(slot)) return true;
+
+        // No boat either: stand down and let the ordinary logic (including the rescue for
         // someone stranded off their kingdom's land) take over
         c.Order = (byte)ArmyOrder.None;
         return false;
@@ -598,6 +657,170 @@ public class CitizenManager : MonoBehaviour
         c.Order    = (byte)ArmyOrder.None;
     }
 
+    // One tick of walking to a boat. Returns true when the walk used the tick (a step, a wait for
+    // a route map, or waiting on the pickup tile for BoatSystem to take them aboard); false when
+    // the trip is off. They are then Idle and MoveCitizen's ordinary logic carries on this tick.
+    private bool WalkToBoat(ref Citizen c, int slot, uint tick)
+    {
+        // `out var pickup` declares the variable inline; it's only filled in when this returns true
+        if (!_hasBoatSystem || !boatSystem.TryGetPickupTile(slot, out var pickup))
+        {
+            c.State = (byte)AgentState.Idle; // their boat sailed, gave up or sank
+            return false;
+        }
+
+        // There: wait. Only reached with StepTicks == 0 (mid-step returns earlier), which is
+        // what BoatSystem needs to embark them.
+        var here = new Vector2Int(c.TileX, c.TileY);
+        if (here == pickup) return true;
+
+        var result = RouteStep(here, pickup, out var next);
+        if (result == PathStep.Step)
+        {
+            // Same roll MoveCitizen makes; it only salts the step timing and landing spot
+            BeginStep(ref c, next, Hash(c.Seed ^ (tick * 0x9E3779B1u)));
+            return true;
+        }
+        if (result == PathStep.Pending || result == PathStep.Arrived) return true;
+
+        // No land route to the harbour (another landmass, or no PathSystem): give up.
+        // BoatSystem drops them from the boat at its next check.
+        c.State = (byte)AgentState.Idle;
+        return false;
+    }
+
+    // ── Boat passengers (BoatSystem decides; these only write the citizen) ────
+    //
+    // BoatSystem is the authority on who rides which boat. These methods just put a citizen
+    // into, through and out of the two boat states. Each checks the slot and that the citizen
+    // is alive, so a stale slot can never touch a free or reused entry.
+
+    private static bool IsOnBoatTrip(byte state) =>
+        state == (byte)AgentState.Boarding || state == (byte)AgentState.Aboard;
+
+    // A dead, never-used citizen for GetCitizen to hand out for a bad slot (Alive is false)
+    private static readonly Citizen NoCitizen = new Citizen { CivId = -1 };
+
+    // Read-only access to one citizen. `ref readonly` returns a reference to the array entry
+    // itself, so nothing is copied and the caller can't write through it. A bad slot gets
+    // NoCitizen, which is not Alive.
+    public ref readonly Citizen GetCitizen(int slot)
+    {
+        // _slotHighWater is 0 before Initialize, so this also guards a null _citizens array
+        if ((uint)slot >= (uint)_slotHighWater) return ref NoCitizen;
+        return ref _citizens[slot];
+    }
+
+    // Sends a citizen walking to their boat (MoveCitizen → WalkToBoat). Any step in progress
+    // finishes first.
+    public bool SetBoarding(int slot)
+    {
+        if (!IsLiveSlot(slot)) return false;
+        _citizens[slot].State = (byte)AgentState.Boarding;
+        return true;
+    }
+
+    // Takes a citizen aboard: they move onto the boat's tile and position. Prev is left alone
+    // (the renderer doesn't draw passengers aboard anyway).
+    public bool Embark(int slot, Vector2Int boatTile, Vector2 boatPos)
+    {
+        if (!IsLiveSlot(slot)) return false;
+        ref Citizen c = ref _citizens[slot];
+        c.TileX     = (short)boatTile.x;
+        c.TileY     = (short)boatTile.y;
+        c.PosX      = c.GoalX = boatPos.x; // a = b = value sets both
+        c.PosY      = c.GoalY = boatPos.y;
+        c.StepTicks = 0;
+        c.State     = (byte)AgentState.Aboard;
+        return true;
+    }
+
+    // Every passenger in `slots` who is still alive and aboard takes the boat's tile and
+    // position. Index loop: foreach through the IReadOnlyList interface would allocate.
+    public void MovePassengers(IReadOnlyList<int> slots, Vector2Int boatTile, Vector2 boatPos)
+    {
+        for (int i = 0; i < slots.Count; i++)
+        {
+            int slot = slots[i];
+            if (!IsLiveSlot(slot)) continue;
+            ref Citizen c = ref _citizens[slot];
+            if (c.State != (byte)AgentState.Aboard) continue;
+            c.TileX     = (short)boatTile.x;
+            c.TileY     = (short)boatTile.y;
+            c.PosX      = c.GoalX = boatPos.x;
+            c.PosY      = c.GoalY = boatPos.y;
+            c.StepTicks = 0;
+        }
+    }
+
+    // Puts a passenger ashore on shoreTile, Idle. Prev is set to the boat's position, so between
+    // this tick and the next the renderer shows them stepping off the boat onto the shore.
+    // resetJobs: colonists landing somewhere new lose their job, workplace and army (Demobilise
+    // clears exactly those); the colony's job board gives them new ones at the next sweep.
+    public bool Disembark(int slot, Vector2Int shoreTile, Vector2 boatPos, bool resetJobs = false)
+    {
+        if (!IsLiveSlot(slot)) return false;
+        ref Citizen c = ref _citizens[slot];
+        c.State = (byte)AgentState.Idle;
+        if (resetJobs) Demobilise(ref c);
+        PlaceOnTile(ref c, shoreTile, (uint)_currentTick);
+        c.PrevX = boatPos.x;
+        c.PrevY = boatPos.y;
+        return true;
+    }
+
+    // Ends a boat trip wherever the citizen is: Boarding or Aboard becomes Idle; anything else
+    // is left alone. Someone released at sea is then on no land of their kingdom, so the
+    // ordinary rescue in MoveCitizen places them on its nearest tile.
+    public void ReleasePassenger(int slot)
+    {
+        if (!IsLiveSlot(slot)) return;
+        ref Citizen c = ref _citizens[slot];
+        if (IsOnBoatTrip(c.State)) c.State = (byte)AgentState.Idle;
+    }
+
+    // In range and alive. (uint) turns a negative slot into a huge one, so one compare checks both ends.
+    private bool IsLiveSlot(int slot) =>
+        (uint)slot < (uint)_slotHighWater && _citizens[slot].Alive;
+
+    // Fills `result` with up to `count` slots of the residents of `city` who are free to sail
+    // as colonists, nearest to `near` (the harbour tile) first. Free = alive, of the city's
+    // kingdom, standing in its district, not a soldier, under no army order and not already on
+    // a boat. One pass over the citizens, keeping the best `count` in a small list sorted by
+    // distance (insertion sort). Fine for a party of 20, and this runs only when a colony is
+    // launched.
+    public void FindColonists(City city, Vector2Int near, int count, List<int> result)
+    {
+        result.Clear();
+        _colonistDist.Clear();
+        if (city == null || count <= 0 || !_hasCitySystem) return;
+
+        for (int i = 0; i < _slotHighWater; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.CivId != city.CivId) continue;
+            if (c.Job == CitizenJob.Soldier || c.Order != (byte)ArmyOrder.None || IsOnBoatTrip(c.State)) continue;
+
+            var tile = new Vector2Int(c.TileX, c.TileY);
+            int dist = (tile - near).sqrMagnitude;
+            // List full and this one no nearer than the farthest kept: skip before the district lookup
+            if (result.Count == count && dist >= _colonistDist[count - 1]) continue;
+            if (citySystem.GetCityAt(tile, c.CivId) != city) continue;
+
+            // Find the insertion point that keeps the lists sorted nearest-first
+            int at = result.Count;
+            while (at > 0 && _colonistDist[at - 1] > dist) at--;
+            if (result.Count == count)
+            {
+                // Full: drop the farthest to make room (at ≤ count - 1 here, so it stays valid)
+                result.RemoveAt(count - 1);
+                _colonistDist.RemoveAt(count - 1);
+            }
+            result.Insert(at, i);
+            _colonistDist.Insert(at, dist);
+        }
+    }
+
     // ── Armies (orders come from WarSystem) ───────────────────────────────────
 
     // Sends a city's army out: every living soldier of that city who is not already under
@@ -620,6 +843,32 @@ public class CitizenManager : MonoBehaviour
             // (hash & 0xFFFF) / 65535 is a fixed number in [0,1] for this person: below the share = garrison
             if ((Hash(c.Seed ^ GarrisonSalt) & 0xFFFF) / 65535f < settings.ArmyGarrisonShare) continue;
             c.Order = (byte)ArmyOrder.March;
+        }
+    }
+
+    // The overseas version of DeployArmy (WarSystem, launching a convoy): marches at most
+    // maxCount of the city's soldiers, with the same garrison rule, choosing only those standing
+    // on `landmass` (the embark harbour's, so they can walk to it; -1 = anywhere) and not already
+    // on a boat. Fills `deployed` with the slots it ordered out, for BoatSystem.LaunchConvoy.
+    public void DeployArmy(int cityId, int maxCount, List<int> deployed, int landmass)
+    {
+        deployed.Clear();
+        var city = citySystem != null ? citySystem.GetCity(cityId) : null;
+        if (city == null || maxCount <= 0) return;
+
+        ushort tag   = (ushort)(cityId + 1); // ArmyCity stores City.Id + 1
+        int    civId = city.CivId;
+        for (int i = 0; i < _slotHighWater && deployed.Count < maxCount; i++)
+        {
+            ref Citizen c = ref _citizens[i];
+            if (!c.Alive || c.ArmyCity != tag || c.CivId != civId) continue;
+            if (c.Job != CitizenJob.Soldier || c.Order != (byte)ArmyOrder.None || IsOnBoatTrip(c.State)) continue;
+            // Same fixed garrison roll as DeployArmy, so the same people stay home
+            if ((Hash(c.Seed ^ GarrisonSalt) & 0xFFFF) / 65535f < settings.ArmyGarrisonShare) continue;
+            if (landmass >= 0 && _hasPathSystem &&
+                pathSystem.GetLandmass(new Vector2Int(c.TileX, c.TileY)) != landmass) continue;
+            c.Order = (byte)ArmyOrder.March;
+            deployed.Add(i);
         }
     }
 
@@ -803,18 +1052,73 @@ public class CitizenManager : MonoBehaviour
         return list.Count > 0 ? list[Random.Range(0, list.Count)] : civ.Capital;
     }
 
-    private static Vector2Int FindNearestOwnedTile(Civilization civ, Vector2Int from)
+    // The rescue's landing spot: the nearest tile the kingdom owns on the same landmass as
+    // `from`, so nobody is moved across water when there is own land they could have walked to.
+    // Only when the kingdom owns nothing on that landmass (or `from` is at sea) does it take
+    // the nearest owned tile anywhere: the true cross-water rescue.
+    private Vector2Int FindNearestOwnedTile(Civilization civ, Vector2Int from)
     {
-        var best     = civ.Capital;
-        int bestDist = int.MaxValue;
+        int land = _hasPathSystem ? pathSystem.GetLandmass(from) : -1; // -1 = no preference
+
+        var best         = civ.Capital;
+        int bestDist     = int.MaxValue;
+        var bestHere     = civ.Capital; // nearest on the same landmass
+        int bestHereDist = int.MaxValue;
         foreach (var tile in civ.Territory)
         {
             int dist = (tile - from).sqrMagnitude;
-            if (dist >= bestDist) continue;
-            bestDist = dist;
-            best     = tile;
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best     = tile;
+            }
+            // The landmass lookup only for a tile that would beat the current same-landmass best
+            if (land >= 0 && dist < bestHereDist && pathSystem.GetLandmass(tile) == land)
+            {
+                bestHereDist = dist;
+                bestHere     = tile;
+            }
         }
-        return best;
+        return bestHereDist < int.MaxValue ? bestHere : best;
+    }
+
+    // Where a citizen heading "home" (migrating, or walking back from foreign land) should go:
+    // the capital if it stands on the citizen's landmass, otherwise the nearest living city of
+    // their kingdom on that landmass. Returns false when there is no such place (their only
+    // cities are across the sea, or they stand on no landmass); `anchor` is then the capital,
+    // which callers may still use as before.
+    // Cost: for anyone on the capital's landmass (nearly everyone) it is two array reads. The
+    // few travellers on a colony's island scan the city list (tens of entries). No cache: these
+    // trips are rare (a migration roll, or walking back from foreign soil), and a cache would
+    // need clearing on every founding, capture, secession and relocation.
+    private bool TryGetHomeAnchor(Civilization civ, Vector2Int here, out Vector2Int anchor)
+    {
+        anchor = civ.Capital;
+        // No PathSystem means no landmasses: the capital, as before, if the kingdom still holds it
+        if (!_hasPathSystem) return IsOwnedBy(civ.Capital, civ.Id);
+
+        int land = pathSystem.GetLandmass(here);
+        if (land < 0) return false; // at sea, or on a tile no walker can stand on
+        if (pathSystem.GetLandmass(civ.Capital) == land && IsOwnedBy(civ.Capital, civ.Id)) return true;
+        if (!_hasCitySystem) return false;
+
+        bool found   = false;
+        int  bestSqr = int.MaxValue;
+        var  cities  = citySystem.Cities;
+        for (int i = 0; i < cities.Count; i++) // index loop: foreach over an IReadOnlyList allocates
+        {
+            var city = cities[i];
+            if (city.IsDestroyed || city.CivId != civ.Id) continue;
+            // An owned city tile, so the trip never ends on foreign soil
+            if (pathSystem.GetLandmass(city.Tile) != land || !IsOwnedBy(city.Tile, civ.Id)) continue;
+            int sqr = (city.Tile - here).sqrMagnitude;
+            if (sqr >= bestSqr) continue;
+            bestSqr = sqr;
+            anchor  = city.Tile;
+            found   = true;
+        }
+        if (!found) anchor = civ.Capital;
+        return found;
     }
 
     // Returns the new Priest's name if one was promoted, or empty string if the civ already has one.
@@ -978,29 +1282,57 @@ public class CitizenManager : MonoBehaviour
 
     // Promotes the living citizen of civ nearest to tile into a named Notable and moves
     // them onto that tile. Used to found cities (the founder becomes the prince) and to
-    // replace a dead prince. Returns null if the civ has no living citizens.
+    // replace a dead prince. Citizens on the tile's landmass are preferred, so a colony's new
+    // prince comes from the colony rather than being brought in across the sea; only if the
+    // kingdom has nobody there does the nearest citizen anywhere get the post.
+    // Returns null if the civ has no living citizens.
     public Notable PromoteNearestCitizen(Civilization civ, Vector2Int tile, NotableRole role)
     {
-        int best     = -1;
-        int bestDist = int.MaxValue;
+        int land = _hasPathSystem ? pathSystem.GetLandmass(tile) : -1; // -1 = no preference
+
+        int best         = -1;
+        int bestDist     = int.MaxValue;
+        int bestHere     = -1; // nearest on the same landmass
+        int bestHereDist = int.MaxValue;
         for (int i = 0; i < _slotHighWater; i++)
         {
             ref Citizen c = ref _citizens[i];
             if (!c.Alive || c.CivId != civ.Id) continue;
-            int dist = (new Vector2Int(c.TileX, c.TileY) - tile).sqrMagnitude;
-            if (dist >= bestDist) continue;
-            bestDist = dist;
-            best     = i;
+            // This teleports the chosen citizen, which would pull a passenger off a boat at sea
+            if (IsOnBoatTrip(c.State)) continue;
+            var pos  = new Vector2Int(c.TileX, c.TileY);
+            int dist = (pos - tile).sqrMagnitude;
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best     = i;
+            }
+            // The landmass lookup only for a citizen who would beat the current same-landmass best
+            if (land >= 0 && dist < bestHereDist && pathSystem.GetLandmass(pos) == land)
+            {
+                bestHereDist = dist;
+                bestHere     = i;
+            }
         }
+        if (bestHere >= 0) best = bestHere;
         if (best < 0) return null;
 
         // Prev is left alone, so the renderer shows them travelling to the site this tick
         PlaceOnTile(ref _citizens[best], tile, _citizens[best].Seed);
+        return PromoteCitizen(best, civ, role);
+    }
 
-        var notable = CreateNotableFromCitizen(best, civ.Id, role);
+    // Promotes one particular citizen, where they stand, into a named Notable: a colony's
+    // founder (CitySystem.FoundColony). Princes get a lifespan. Returns null if the slot is not
+    // a living citizen of civ.
+    public Notable PromoteCitizen(int slot, Civilization civ, NotableRole role)
+    {
+        if (civ == null || !IsLiveSlot(slot) || _citizens[slot].CivId != civ.Id) return null;
+
+        var notable = CreateNotableFromCitizen(slot, civ.Id, role);
         _notables.Add(notable);
         // Princes age out of office like kings; seeded from the citizen they were
-        if (role == NotableRole.Prince) AssignLifespan(notable, _citizens[best].Seed);
+        if (role == NotableRole.Prince) AssignLifespan(notable, _citizens[slot].Seed);
         EventBus.Publish(new CitizenPromotedEvent(civ.Id, notable.Name, role.ToString()));
         return notable;
     }
@@ -1024,14 +1356,30 @@ public class CitizenManager : MonoBehaviour
         int residents = 0;
         int moved     = 0;
 
-        // Pass 1: the disloyal residents defect
+        // The islands where `from` still owns land. The caller has already moved the tiles, so
+        // this is what the old kingdom keeps. One pass over its territory per call.
+        _fromIslands.Clear();
+        foreach (var pos in from.Territory)
+        {
+            var info = worldMap.GetTile(pos);
+            if (info != null) _fromIslands.Add(info.IslandId);
+        }
+
+        // Pass 1: the disloyal residents defect. So do loyal ones whose island the old kingdom
+        // no longer holds any of (a colony that seceded or fell): staying loyal would leave them
+        // no way home but a rescue across the sea.
+        // Boat passengers are skipped in every pass: a boarder or passenger belongs to the boat's
+        // kingdom until they step ashore.
         for (int i = 0; i < _slotHighWater; i++)
         {
             ref Citizen c = ref _citizens[i];
-            if (!c.Alive || c.CivId != from.Id) continue;
+            if (!c.Alive || c.CivId != from.Id || IsOnBoatTrip(c.State)) continue;
             if (!IsResident(c.TileX, c.TileY, to.Id, onlyCityId)) continue;
             residents++;
-            if (c.Loyalty >= loyaltyThreshold || moved >= limit) continue;
+            if (moved >= limit) continue;
+            // IsResident has checked the tile, so GetTile can't return null here
+            bool fromHoldsIsland = _fromIslands.Contains(worldMap.GetTile(new Vector2Int(c.TileX, c.TileY)).IslandId);
+            if (c.Loyalty >= loyaltyThreshold && fromHoldsIsland) continue;
             Defect(ref c, to, joinerLoyalty);
             moved++;
         }
@@ -1044,7 +1392,7 @@ public class CitizenManager : MonoBehaviour
             for (int i = 0; i < _slotHighWater && moved < minimum; i++)
             {
                 ref Citizen c = ref _citizens[i];
-                if (!c.Alive || c.CivId != from.Id) continue;
+                if (!c.Alive || c.CivId != from.Id || IsOnBoatTrip(c.State)) continue;
                 if (!IsResident(c.TileX, c.TileY, to.Id, onlyCityId)) continue;
                 Defect(ref c, to, joinerLoyalty);
                 moved++;
@@ -1056,7 +1404,7 @@ public class CitizenManager : MonoBehaviour
             for (int i = 0; i < _slotHighWater && moved < minimum; i++)
             {
                 ref Citizen c = ref _citizens[i];
-                if (!c.Alive || c.CivId != from.Id) continue;
+                if (!c.Alive || c.CivId != from.Id || IsOnBoatTrip(c.State)) continue;
                 Defect(ref c, to, joinerLoyalty);
                 moved++;
             }

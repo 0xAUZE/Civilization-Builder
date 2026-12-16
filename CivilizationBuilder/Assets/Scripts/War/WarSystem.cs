@@ -43,6 +43,7 @@ public class WarSystem : MonoBehaviour
     [SerializeField] private PathSystem          pathSystem;     // land-route checks; borrowed from GameManager if empty
     [SerializeField] private WorldMap            worldMap;       // map size and tile owners; found on this GameObject if empty
     [SerializeField] private CollapseSystem      collapseSystem; // ends a kingdom whose last city falls; optional
+    [SerializeField] private BoatSystem          boatSystem;     // overseas wars; borrowed if empty, optional
 
     // Ticks between reviews of stalemates, peace offers and army orders. Matches one loyalty sweep at the
     // default CitizenBatchDivisor (10), and ticks start at 1, so each review runs on the same
@@ -125,6 +126,9 @@ public class WarSystem : MonoBehaviour
     private int  _currentTick;
     private bool _hasPathSystem;
     private bool _hasCollapseSystem;
+    private bool _hasBoatSystem;
+    // Scratch for an overseas launch: the soldiers DeployArmy ordered out, handed to LaunchConvoy
+    private readonly List<int> _convoySlots = new();
     private bool _initialized;
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -154,6 +158,13 @@ public class WarSystem : MonoBehaviour
         _hasCollapseSystem = collapseSystem != null;
         if (!_hasCollapseSystem)
             Debug.LogWarning("WarSystem: no CollapseSystem; a kingdom that loses its last city is left with no land or people, and nothing collapses it.");
+
+        // Overseas wars need the BoatSystem. GameManager initializes it right AFTER this system,
+        // but borrowing only needs the component to exist. Without one, wars stay on land.
+        if (boatSystem == null) boatSystem = GetComponent<BoatSystem>();
+        if (boatSystem == null && GameManager.Instance != null)
+            boatSystem = GameManager.Instance.BoatSystem;
+        _hasBoatSystem = boatSystem != null;
 
         // GameManager generates the world before any system initializes, so the size is final
         _mapWidth  = worldMap.Width;
@@ -209,12 +220,13 @@ public class WarSystem : MonoBehaviour
     public bool InTruce(int civA, int civB) =>
         _truceUntil.TryGetValue(PairKey(civA, civB), out int until) && _currentTick < until;
 
-    // Both alive and different, not already at war, no truce, and a land route between them.
+    // Both alive and different, not already at war, no truce, and a route between them (by
+    // land, or by sea from a working harbour: HasRoute).
     public bool CanDeclareWar(Civilization a, Civilization b)
     {
         if (!_initialized || !IsValidPair(a, b) || AreAtWar(a.Id, b.Id)) return false;
         if (InTruce(a.Id, b.Id)) return false;
-        return HasLandRoute(a.Id, b.Id);
+        return HasRoute(a.Id, b.Id);
     }
 
     // Starts a war (a is the attacker). `force` (Incite War) skips the truce and land-route
@@ -223,7 +235,7 @@ public class WarSystem : MonoBehaviour
     public bool DeclareWar(Civilization a, Civilization b, bool force = false)
     {
         if (!_initialized || !IsValidPair(a, b) || AreAtWar(a.Id, b.Id)) return false;
-        if (!force && (InTruce(a.Id, b.Id) || !HasLandRoute(a.Id, b.Id))) return false;
+        if (!force && (InTruce(a.Id, b.Id) || !HasRoute(a.Id, b.Id))) return false;
 
         a.DeclareWar(b.Id);
         b.DeclareWar(a.Id); // war is always mutual
@@ -291,6 +303,14 @@ public class WarSystem : MonoBehaviour
     // The city the army of homeCityId is marching on, or -1. For UI and tests.
     public int GetArmyTarget(int homeCityId) =>
         (uint)homeCityId < (uint)_armyTarget.Length ? _armyTarget[homeCityId] : NoTarget;
+
+    // Calls off a city's campaign and recalls its army. BoatSystem uses it when the last boat of a
+    // convoy fails to load, so the soldiers stand down at home instead of trying to march overseas.
+    public void CancelArmyOrder(int homeCityId)
+    {
+        if ((uint)homeCityId >= (uint)_armyTarget.Length) return;
+        ClearTarget(homeCityId);
+    }
 
     // Did soldiers of kingdom civId on this tile have enemies around them in the latest battle
     // pass? CitizenManager asks before it moves a soldier, so only those actually fighting hold;
@@ -638,6 +658,8 @@ public class WarSystem : MonoBehaviour
             {
                 ref readonly Citizen c = ref slots[s];
                 if (!c.Alive) continue; // killed in this tick's battles
+                // Soldiers aboard a boat (or walking to one) don't besiege: an army must land first
+                if (c.State == (byte)AgentState.Aboard || c.State == (byte)AgentState.Boarding) continue;
 
                 if (c.Order == (byte)ArmyOrder.March && owner.AtWarWith.Contains(c.CivId))
                     AddToTally(c.CivId);
@@ -877,9 +899,15 @@ public class WarSystem : MonoBehaviour
 
                 // The target fell or stopped being an enemy: pick the next one and just overwrite
                 // the order. Marching soldiers read it live, so they turn without going home first.
-                if (!IsValidTarget(city, _armyTarget[i]))
+                int current = _armyTarget[i];
+                if (!IsValidTarget(city, current))
                 {
-                    int next = FindNearestTarget(city);
+                    // An army overseas only retargets on the landmass it is on (the old target's):
+                    // it is not shipped on mid-campaign. A land army only takes land targets.
+                    var  old  = cities[current];
+                    int  next = IsOverseas(city, current)
+                        ? FindNearestOnLandmass(city, pathSystem.GetLandmass(old.Tile), old.Tile)
+                        : FindLandTarget(city);
                     if (next == NoTarget)
                     {
                         ClearTarget(i);
@@ -888,8 +916,9 @@ public class WarSystem : MonoBehaviour
                     _armyTarget[i] = next;
                 }
 
-                // A city under siege keeps its soldiers at home
-                if (!city.UnderAttack) TryReinforce(city, _deployed[i]);
+                // A city under siege keeps its soldiers at home. No reinforcements overseas in
+                // this stage: they would need a second convoy.
+                if (!city.UnderAttack && !IsOverseas(city, _armyTarget[i])) TryReinforce(city, _deployed[i]);
                 continue;
             }
 
@@ -899,18 +928,42 @@ public class WarSystem : MonoBehaviour
     }
 
     // Sends a city's army against the nearest enemy city it can reach, once enough soldiers
-    // have been called up. DeployArmy keeps the garrison at home.
+    // have been called up. DeployArmy keeps the garrison at home. A target on the city's own
+    // landmass always comes first. Only when there is none does the army go overseas, and then
+    // with no more soldiers than the boats docked at its embark harbour can carry.
     private void TryIssueOrder(City city)
     {
         int soldiers = city.Occupied[(int)CitizenJob.Soldier];
         if (soldiers < settings.ArmyMinSize) return;
         if (soldiers < settings.ArmyReadyShare * city.Openings[(int)CitizenJob.Soldier]) return;
 
-        int target = FindNearestTarget(city);
+        int target = FindLandTarget(city);
+        if (target != NoTarget)
+        {
+            _armyTarget[city.Id] = target;
+            citizenManager.DeployArmy(city.Id);
+            return;
+        }
+
+        // ── Overseas ──
+        target = FindOverseasTarget(city, out var embark);
         if (target == NoTarget) return;
 
+        // Too few boats in port for an army of ArmyMinSize: no campaign yet (the AI builds more)
+        int capacity = boatSystem.CountDockedBoats(embark) * settings.BoatCapacity;
+        if (capacity < settings.ArmyMinSize) return;
+
+        // Target first: the March order reads it. Only soldiers on the embark harbour's landmass
+        // are sent, so every one of them can walk to the boats.
         _armyTarget[city.Id] = target;
-        citizenManager.DeployArmy(city.Id);
+        citizenManager.DeployArmy(city.Id, capacity, _convoySlots, pathSystem.GetLandmass(embark.HarbourTile));
+        if (_convoySlots.Count >= settings.ArmyMinSize &&
+            boatSystem.LaunchConvoy(city.Id, embark, _convoySlots, citySystem.Cities[target]))
+            return;
+
+        // Not enough soldiers on hand, or nowhere to land: call it off. ClearTarget recalls anyone
+        // just ordered out; they are at home, so they simply stand down.
+        ClearTarget(city.Id);
     }
 
     // A city whose army is already out sends the soldiers it has hired since, once it has at
@@ -924,16 +977,25 @@ public class WarSystem : MonoBehaviour
             citizenManager.DeployArmy(city.Id); // marches only those not already under orders
     }
 
-    // The nearest valid target for a city's army, or NoTarget.
-    private int FindNearestTarget(City home)
+    // The nearest enemy city on the home city's own landmass (reachable on foot), or NoTarget.
+    private int FindLandTarget(City home)
     {
+        if (!_hasPathSystem) return NoTarget;
+        return FindNearestOnLandmass(home, pathSystem.GetLandmass(home.Tile), home.Tile);
+    }
+
+    // The enemy city on `landmass` nearest to `from`, or NoTarget.
+    private int FindNearestOnLandmass(City home, int landmass, Vector2Int from)
+    {
+        if (!_hasPathSystem || landmass < 0) return NoTarget;
         var cities  = citySystem.Cities;
         int best    = NoTarget;
         int bestSqr = int.MaxValue;
         for (int j = 0; j < cities.Count; j++)
         {
-            if (!IsValidTarget(home, j)) continue;
-            int sqr = (cities[j].Tile - home.Tile).sqrMagnitude; // squared distance: no square root needed to compare
+            if (!IsEnemyCity(home, j)) continue;
+            if (pathSystem.GetLandmass(cities[j].Tile) != landmass) continue;
+            int sqr = (cities[j].Tile - from).sqrMagnitude; // squared distance: no square root needed to compare
             if (sqr >= bestSqr) continue;
             bestSqr = sqr;
             best    = j;
@@ -941,9 +1003,59 @@ public class WarSystem : MonoBehaviour
         return best;
     }
 
-    // A target stays worth marching on while it stands, its owner is alive and at war with
-    // the home city's kingdom, and it can be reached on foot from the home city.
-    private bool IsValidTarget(City home, int targetId)
+    // The nearest enemy city across the sea, and the harbour the army would sail from: the
+    // nearest working harbour of the home kingdom on the home city's landmass (the home city
+    // itself if it has one) whose sea reaches the target's landmass. NoTarget if there is none.
+    // O(cities²); only at army reviews, for cities with no target.
+    private int FindOverseasTarget(City home, out City embark)
+    {
+        embark = null;
+        if (!_hasPathSystem || !_hasBoatSystem) return NoTarget;
+        int homeLand = pathSystem.GetLandmass(home.Tile);
+        if (homeLand < 0) return NoTarget;
+
+        var cities  = citySystem.Cities;
+        int best    = NoTarget;
+        int bestSqr = int.MaxValue;
+        for (int j = 0; j < cities.Count; j++)
+        {
+            if (!IsEnemyCity(home, j)) continue;
+            int land = pathSystem.GetLandmass(cities[j].Tile);
+            if (land < 0 || land == homeLand) continue; // same landmass = a land target, not ours
+            int sqr = (cities[j].Tile - home.Tile).sqrMagnitude;
+            if (sqr >= bestSqr) continue;
+
+            var harbour = FindEmbarkHarbour(home, homeLand, land);
+            if (harbour == null) continue;
+            bestSqr = sqr;
+            best    = j;
+            embark  = harbour;
+        }
+        return best;
+    }
+
+    // The working harbour of home's kingdom on homeLand, nearest the home city, whose sea
+    // reaches targetLand; or null.
+    private City FindEmbarkHarbour(City home, int homeLand, int targetLand)
+    {
+        City best    = null;
+        int  bestSqr = int.MaxValue;
+        var  cities  = citySystem.Cities;
+        for (int i = 0; i < cities.Count; i++)
+        {
+            var city = cities[i];
+            if (city.CivId != home.CivId || !boatSystem.HarbourReachesLandmass(city, targetLand)) continue;
+            if (pathSystem.GetLandmass(city.HarbourTile) != homeLand) continue; // the army must walk to it
+            int sqr = (city.Tile - home.Tile).sqrMagnitude;
+            if (sqr >= bestSqr) continue;
+            bestSqr = sqr;
+            best    = city;
+        }
+        return best;
+    }
+
+    // The city stands, its owner is alive, and that owner is at war with the home city's kingdom.
+    private bool IsEnemyCity(City home, int targetId)
     {
         var cities = citySystem.Cities;
         if ((uint)targetId >= (uint)cities.Count) return false;
@@ -953,9 +1065,21 @@ public class WarSystem : MonoBehaviour
 
         var owner = civManager.GetCiv(target.CivId);
         if (owner == null || owner.IsCollapsed) return false;
-        if (!AreAtWar(home.CivId, target.CivId)) return false; // also rules out the home kingdom's own cities (a captured one included)
+        return AreAtWar(home.CivId, target.CivId); // also rules out the home kingdom's own cities (a captured one included)
+    }
 
-        return _hasPathSystem && pathSystem.SameLandmass(home.Tile, target.Tile);
+    // A target an army already has stays worth marching on while it is an enemy city. Its
+    // landmass never changes, so a land target stays on foot. An overseas target was checked
+    // for a harbour when the army sailed; the army is there now, so no harbour is needed again.
+    private bool IsValidTarget(City home, int targetId) =>
+        _hasPathSystem && IsEnemyCity(home, targetId);
+
+    // Is this target on a different landmass from the home city (an overseas campaign)?
+    private bool IsOverseas(City home, int targetId)
+    {
+        var cities = citySystem.Cities;
+        if (!_hasPathSystem || (uint)targetId >= (uint)cities.Count) return false;
+        return !pathSystem.SameLandmass(home.Tile, cities[targetId].Tile);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -984,9 +1108,16 @@ public class WarSystem : MonoBehaviour
         }
     }
 
+    // A war can be fought between them: by land, or by sea, where a working harbour of either
+    // kingdom has a sea that touches a landmass holding a living city of the other.
+    private bool HasRoute(int civA, int civB) =>
+        HasLandRoute(civA, civB) ||
+        (_hasBoatSystem && (boatSystem.CanReachBySea(civA, civB) || boatSystem.CanReachBySea(civB, civA)));
+
     // Some living city of civA and some living city of civB stand on the same landmass, so an
     // army could walk from one to the other. O(cities²), checked only when a war is considered.
-    private bool HasLandRoute(int civA, int civB)
+    // Public so CivAI can tell a sea-only war (it needs boats) from a land war.
+    public bool HasLandRoute(int civA, int civB)
     {
         if (!_hasPathSystem) return false;
 

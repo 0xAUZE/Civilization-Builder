@@ -84,6 +84,16 @@ public class Civilization
     public void ClaimTile(Vector2Int pos)  => Territory.Add(pos);
     public void LoseTile(Vector2Int pos)   => Territory.Remove(pos);
 
+    // Pays `amount` of a resource if the kingdom has that much, otherwise changes nothing.
+    // Returns whether it paid. Harbours and boats are bought with this (Production).
+    public bool TrySpend(ResourceType type, float amount)
+    {
+        if (amount < 0f) return false; // a negative cost would be income; refuse it
+        if (!Resources.TryGetValue(type, out float have) || have < amount) return false;
+        Resources[type] = have - amount;
+        return true;
+    }
+
     // Called by CivilizationManager.RelocateCiv (a mountain kingdom moves to lower ground) and
     // CitySystem.CaptureCity (a captured capital's throne moves to another city)
     public void MoveCapital(Vector2Int newCapital) => Capital = newCapital;

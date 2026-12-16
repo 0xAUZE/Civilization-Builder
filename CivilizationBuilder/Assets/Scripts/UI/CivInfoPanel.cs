@@ -16,6 +16,8 @@ public class CivInfoPanel : MonoBehaviour
     private int _selectedCivId = -1;
     private int[] _deployed = new int[16]; // soldiers on the march per home city id; reused every refresh
     private int _campaignTotal;            // sum of _deployed over the selected civ's cities
+    private BoatSystem _boats;             // fetched lazily from GameManager (it may not exist yet in Awake)
+    private PathSystem _paths;
 
     private void Awake()
     {
@@ -117,6 +119,7 @@ public class CivInfoPanel : MonoBehaviour
             $"Corruption:  {corruption}\n" +
             $"{warLine}\n" +
             armyLine +
+            BuildFleetLine(civ) +
             BuildJobLine(civ) +
             BuildCityLines(civ, leaderName);
     }
@@ -165,6 +168,45 @@ public class CivInfoPanel : MonoBehaviour
         return $"Army:        {soldiers:N0} soldiers{campaign}";
     }
 
+    // "\nFleet:       4 ships  (2 at sea, 1 building)". Empty (no line at all) when the kingdom
+    // has no boats and no harbour. Starts with "\n" like BuildJobLine, so the army line needs no trailing newline.
+    private string BuildFleetLine(Civilization civ)
+    {
+        if (_boats == null && GameManager.Instance != null) _boats = GameManager.Instance.BoatSystem;
+        if (_boats == null) return ""; // naval system not wired: show nothing
+
+        int ships = 0, atSea = 0, building = 0;
+        var boats = _boats.Boats;
+        for (int i = 0; i < boats.Count; i++) // index loop: foreach over an IReadOnlyList allocates
+        {
+            var boat = boats[i];
+            if (boat.IsRemoved || boat.CivId != civ.Id) continue;
+            ships++;
+            if (boat.State == BoatState.Sailing || boat.State == BoatState.Returning ||
+                boat.State == BoatState.WaitingOffshore) atSea++;
+            else if (boat.State == BoatState.Building) building++;
+        }
+
+        // A harbour with no boats yet still earns the line ("0 ships")
+        bool hasHarbour = false;
+        if (citySystem != null)
+            foreach (var city in citySystem.Cities)
+                if (!city.IsDestroyed && city.CivId == civ.Id && city.HasHarbour) { hasHarbour = true; break; }
+
+        if (ships == 0 && !hasHarbour) return "";
+
+        string detail = "";
+        if (atSea > 0 || building > 0)
+        {
+            detail = "  (";
+            if (atSea > 0) detail += $"{atSea} at sea";
+            if (atSea > 0 && building > 0) detail += ", ";
+            if (building > 0) detail += $"{building} building";
+            detail += ")";
+        }
+        return $"\nFleet:       {ships:N0} {(ships == 1 ? "ship" : "ships")}{detail}";
+    }
+
     // One word for a ruler's greed (0–1), split into rough thirds
     private static string GreedWord(float greed) =>
         greed < 0.34f ? "just" : greed < 0.67f ? "worldly" : "greedy";
@@ -185,6 +227,10 @@ public class CivInfoPanel : MonoBehaviour
     private string BuildCityLines(Civilization civ, string leaderName)
     {
         if (citySystem == null) return "";
+
+        if (_paths == null && GameManager.Instance != null) _paths = GameManager.Instance.PathSystem;
+        // Landmass of the capital; a city on a different one is overseas. -1 = unknown, so tag nothing.
+        int homeLand = _paths != null ? _paths.GetLandmass(civ.Capital) : -1;
 
         var sb = new StringBuilder("\nCities:");
         foreach (var city in citySystem.Cities)
@@ -218,7 +264,12 @@ public class CivInfoPanel : MonoBehaviour
                 siege = $"  <color=#FFAA44>siege lifting {city.CaptureProgress:F0}%</color>";
             }
 
-            sb.Append($"\n {(city.IsCapital ? "*" : "-")} {city.Name} — {governor}" +
+            // Plain-text tags (no glyphs, so any font works)
+            string harbour  = city.HasHarbour ? " [harbour]" : "";
+            int    land     = _paths != null ? _paths.GetLandmass(city.Tile) : -1;
+            string overseas = (homeLand >= 0 && land >= 0 && land != homeLand) ? " [overseas]" : "";
+
+            sb.Append($"\n {(city.IsCapital ? "*" : "-")} {city.Name}{harbour}{overseas} — {governor}" +
                       $"   pop {city.Population:N0}   loyalty {city.Loyalty:F0}%{unrest}{army}{siege}");
         }
         return sb.ToString();

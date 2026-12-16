@@ -11,6 +11,7 @@ public class GodPowerSystem : MonoBehaviour
     [SerializeField] private CitizenManager       citizenManager;
     [SerializeField] private CitySystem           citySystem;
     [SerializeField] private WarSystem            warSystem; // optional: borrowed from GameManager if empty
+    [SerializeField] private PathSystem           pathSystem; // optional (Incite War across the sea): borrowed if empty
     [SerializeField] private GodPowerDefinition[] godPowers; // assign 6 assets in Inspector order
 
     // Immediate loyalty swing (points, 0–100 scale) each power causes among the civ's citizens
@@ -29,6 +30,8 @@ public class GodPowerSystem : MonoBehaviour
         // Same fallback as CitizenManager's PathSystem: an empty slot borrows GameManager's
         if (warSystem == null && GameManager.Instance != null)
             warSystem = GameManager.Instance.WarSystem;
+        if (pathSystem == null && GameManager.Instance != null)
+            pathSystem = GameManager.Instance.PathSystem;
 
         EventBus.Subscribe<TickEvent>(OnTick);
         EventBus.Subscribe<CivSelectedEvent>(OnCivSelected);
@@ -122,7 +125,18 @@ public class GodPowerSystem : MonoBehaviour
         // Force war with the first border neighbour that can take one; fizzles if none can.
         // force: a god ignores truces and the land-route rule. DeclareWar still refuses a dead
         // kingdom or one already at war with this one, and returns whether a war started.
-        foreach (var id in DiplomacyStrategy.FindNeighboringCivIds(civ, worldMap))
+        var landIds = DiplomacyStrategy.FindNeighboringCivIds(civ, worldMap);
+        foreach (var id in landIds)
+        {
+            var neighbor = civManager.GetCiv(id);
+            if (neighbor == null) continue;
+            if (warSystem.DeclareWar(civ, neighbor, force: true)) return;
+        }
+
+        // No land neighbour could take one: anyone across the sea. Neither side needs a harbour
+        // yet; the AI's wartime naval step builds one and the transports.
+        if (pathSystem == null || citySystem == null) return;
+        foreach (var id in DiplomacyStrategy.FindSeaReachableCivIds(civ, civManager.AllCivs, citySystem, pathSystem, landIds))
         {
             var neighbor = civManager.GetCiv(id);
             if (neighbor == null) continue;

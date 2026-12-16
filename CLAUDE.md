@@ -19,6 +19,7 @@
 - **EventBus decoupling:** Systems never hold direct references to each other. They publish typed struct events; other systems and UI subscribe. Always unsubscribe in `OnDestroy()`.
 - **ScriptableObjects for data:** `TerrainData`, `GameSettings`, `EraDefinition`, `GodPowerDefinition`, `ResourceType` are ScriptableObject assets. Never write to their fields at runtime — changes persist between Editor play sessions.
 - **All civs are AI-controlled:** `Civilization.AI` is always active. There is no player-owned civ. `CivilizationManager` is the only class that creates or destroys `Civilization` instances.
+- **Boats own their passengers:** a citizen on a boat trip is `AgentState.Boarding` or `Aboard`; aboard, their tile is the boat's water tile (so the battle pass fights at sea). Only `BoatSystem` starts or ends a trip, and a released passenger who was aboard must be put ashore (`BoatSystem.ReleaseOne`), never left on water.
 - **Movement goes through PathSystem:** anything that walks asks `PathSystem.GetStep(from, dest, out next)` for its next tile. Walkers may cross any passable land regardless of owner; mountains and ocean block. Route maps assume terrain never changes after generation. Citizens' logic uses `TileX/TileY`; `PosX/PosY` is for drawing only and lags during a multi-tick step.
 - **WorldMap is authoritative:** `TileInfo.OwnerCivId == -1` means unclaimed. Always guard against -1 before using it as a civ lookup. `TileInfo.Data` is null until `WorldGenerator.PopulateMap()` finishes.
 
@@ -48,7 +49,12 @@ Pathfinding/
   PathSystem.cs           ← Shared routing: one cached route map (flow field) per destination tile; terrain move costs; landmass labels
 
 War/
-  WarSystem.cs            ← Wars, truces, stalemates, peace offers, army orders, battle pass, sieges and captures
+  WarSystem.cs            ← Wars, truces, stalemates, peace offers, army orders (land or overseas), battle pass, sieges and captures
+
+Naval/
+  Boat.cs                 ← Plain data: state, mission, tile, passengers (citizen slots)
+  BoatSystem.cs           ← Only owner of boats: harbours, building, boarding, sailing, colony voyages, convoys, sea battles; ticks after WarSystem
+  BoatRenderer.cs         ← One SpriteRenderer per boat (LateUpdate, read-only)
 
 Civilization/
   Civilization.cs         ← Data model
@@ -58,6 +64,7 @@ Civilization/
     CivAI.cs
     ExpansionStrategy.cs
     RelocationStrategy.cs ← Finds lowland for a kingdom stranded on a foodless mountain
+    NavalStrategy.cs      ← Where to build harbours and land colonies
     DiplomacyStrategy.cs
 
 Agents/
@@ -110,13 +117,14 @@ GameSettings   ← Single GameSettings asset
 
 - **GameManager**: `GameManager` + `TickSystem`
 - **Grid**: child Tilemaps — **Tilemap** (terrain, order 0), **TerritoryTilemap** (order 1), **HoverOverlay** (order 2)
-- **WorldSystem**: all simulation systems (including `PathSystem`) + `MapInputHandler` + `CivPlacementController`
+- **WorldSystem**: all simulation systems (including `PathSystem` and `BoatSystem`) + `MapInputHandler` + `CivPlacementController`
 - **WorldMapController**: standalone GameObject for camera/hover
 - **CitizenRenderer**: standalone GameObject (MeshFilter + MeshRenderer + `CitizenRenderer`), sorting order 3
-- **CityRenderer**: standalone GameObject (`CityRenderer`), markers at sorting order 4; `CitySystem` itself lives on WorldSystem
+- **CityRenderer**: standalone GameObject (`CityRenderer`), markers at sorting order 4 (harbour markers too); `CitySystem` itself lives on WorldSystem
+- **BoatRenderer**: standalone GameObject (`BoatRenderer`)
 - **Canvas**: five panels + **Dock** (`DockController` hides/shows panels via CanvasGroup and positions them)
 
-The scene matches the code as of 2026-11-15. `Docs/scene-wiring-checklist.md` is kept as a record of how it was wired.
+The scene matches the code as of 2026-12-15. `Docs/scene-wiring-checklist.md` is kept as a record of how it was wired.
 
 ## World Generation Algorithm
 

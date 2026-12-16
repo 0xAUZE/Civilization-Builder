@@ -45,6 +45,14 @@ public class City
     // city tile and holds on it
     public bool  UnderAttack     { get; internal set; }
 
+    // ── Harbour (written only through CitySystem.SetHarbour) ──
+    // Lets the city build and launch boats. It belongs to the city, so it changes hands with it.
+    // It works only while the city's kingdom owns HarbourTile (BoatSystem.IsHarbourUsable), so a
+    // flood that strips that tile leaves it dormant until it is rebuilt.
+    public bool       HasHarbour  { get; internal set; }
+    public Vector2Int HarbourTile { get; internal set; } // land coast tile where passengers board and step ashore
+    public Vector2Int DockTile    { get; internal set; } // the water tile beside it where boats moor
+
     // ── Job board ─────────────────────────────────────────────────────────────
     // All arrays are indexed by (int)CitizenJob. CitySystem refreshes them each sweep.
 

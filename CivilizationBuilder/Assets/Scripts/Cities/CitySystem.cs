@@ -161,7 +161,9 @@ public class CitySystem : MonoBehaviour
         var nearest = FindNearestCity(civ.Id, e.Tile, out float distance);
         if (nearest == null) return;
 
-        // Far from every existing city and enough people to support another → found one here
+        // Far from every existing city and enough people to support another → found one here.
+        // `distance` is to the nearest city on this tile's island (FindNearestCity), so a tile
+        // on a colony's island is measured to the colony, not to the cities back home.
         if (distance >= settings.CityFoundingDistance &&
             civ.Population >= settings.CityMinPopulation * CountCities(civ.Id) &&
             TryFoundCity(civ, e.Tile))
@@ -220,6 +222,48 @@ public class CitySystem : MonoBehaviour
         return true;
     }
 
+    // Settlers from overseas found a city where they landed (BoatSystem, on a Colony boat's
+    // arrival). founderSlot is one of the settlers, standing on `tile`; they become its prince.
+    // The tile and its free neighbours are claimed first. Returns the city, or null if the tile
+    // can't be settled (owned, water, impassable) or the kingdom is gone.
+    public City FoundColony(Civilization civ, Vector2Int tile, int founderSlot)
+    {
+        if (civ == null || civ.IsCollapsed) return null;
+        var info = worldMap.GetTile(tile);
+        if (info == null || info.Data == null || !info.Data.IsLand || !info.Data.IsPassable ||
+            info.OwnerCivId != -1) return null;
+
+        // Same guard as Secede: OnCivExpanded skips these tiles, so it neither districts them to
+        // a city back home nor founds a city here itself (TryFoundCity would teleport some other
+        // citizen in as prince). CreateCity districts them below. try/finally clears the flag
+        // even if something throws.
+        _secessionInProgress = true;
+        try
+        {
+            civManager.ClaimColony(civ, tile);
+        }
+        finally
+        {
+            _secessionInProgress = false;
+        }
+
+        // The founder is promoted where they stand. If they died in between (they can't: nothing
+        // runs between landing and founding, but defensively) the nearest citizen takes over.
+        var founder = citizenManager.PromoteCitizen(founderSlot, civ, NotableRole.Prince)
+                   ?? citizenManager.PromoteNearestCitizen(civ, tile, NotableRole.Prince); // `??` = use the right side if the left is null
+
+        var city = CreateCity(civ, tile, isCapital: false, governor: founder);
+
+        // A colony starts out hopeful. Reuses the rebel kingdoms' bonus field, which already
+        // fades by NewAllegianceDecayPerSweep each sweep.
+        city.NewAllegianceBonus = settings.ColonyFoundingLoyaltyBonus;
+        city.LoyaltyTarget      = ComputeLoyaltyTarget(city, civ);
+        city.Loyalty            = city.LoyaltyTarget;
+
+        EventBus.Publish(new CityFoundedEvent(civ.Id, city.Name, founder?.Name ?? "", tile, isColony: true));
+        return city;
+    }
+
     private City CreateCity(Civilization civ, Vector2Int tile, bool isCapital, Notable governor)
     {
         var city = new City(_cities.Count, GenerateCityName(), tile, civ.Id, isCapital)
@@ -259,17 +303,41 @@ public class CitySystem : MonoBehaviour
         }
     }
 
+    // The kingdom's nearest living city to `tile`, preferring cities on the same island: a coast
+    // tile at home must never be districted to a colony across the strait just because the
+    // colony is closer. Falls back to the nearest city anywhere only when the kingdom has no
+    // city on that island. TileInfo.IslandId is used rather than PathSystem's landmass because
+    // it covers mountains too, and kingdoms own mountain tiles.
     private City FindNearestCity(int civId, Vector2Int tile, out float distance)
     {
-        City best     = null;
-        int  bestSqr  = int.MaxValue;
+        // `?.` gives a nullable int (null off-map); `?? -1` turns that into "no island"
+        int island = worldMap.GetTile(tile)?.IslandId ?? -1;
+
+        City best        = null;
+        int  bestSqr     = int.MaxValue;
+        City bestHere    = null; // nearest on the same island
+        int  bestHereSqr = int.MaxValue;
         foreach (var city in _cities)
         {
             if (city.IsDestroyed || city.CivId != civId) continue;
             int sqr = (city.Tile - tile).sqrMagnitude;
-            if (sqr >= bestSqr) continue;
-            bestSqr = sqr;
-            best    = city;
+            if (sqr < bestSqr)
+            {
+                bestSqr = sqr;
+                best    = city;
+            }
+            // The island lookup only for a city that would beat the current same-island best
+            if (island >= 0 && sqr < bestHereSqr && worldMap.GetTile(city.Tile)?.IslandId == island)
+            {
+                bestHereSqr = sqr;
+                bestHere    = city;
+            }
+        }
+
+        if (bestHere != null)
+        {
+            best    = bestHere;
+            bestSqr = bestHereSqr;
         }
         distance = best != null ? Mathf.Sqrt(bestSqr) : float.MaxValue;
         return best;
@@ -785,6 +853,16 @@ public class CitySystem : MonoBehaviour
         worldMap.GetTile(city.Tile)?.OwnerCivId == parent.Id;
 
     // ── Conquest ──────────────────────────────────────────────────────────────
+
+    // The one writer of a city's harbour. BoatSystem chooses the site (FindHarbourSite) and pays
+    // for it; this only records it. Called again to rebuild a dormant harbour, possibly elsewhere.
+    public void SetHarbour(City city, Vector2Int harbourTile, Vector2Int dockTile)
+    {
+        if (city == null || city.IsDestroyed) return;
+        city.HasHarbour  = true;
+        city.HarbourTile = harbourTile;
+        city.DockTile    = dockTile;
+    }
 
     // The one writer of a city's siege state (WarSystem decides the values each tick).
     public void SetSiegeState(City city, float progress, int capturingCivId, bool underAttack)
