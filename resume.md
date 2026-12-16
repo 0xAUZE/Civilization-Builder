@@ -8,9 +8,9 @@
 
 **All original phases (1–10) are complete, and the scene matches the code.** Scene wiring was finished and verified in Play mode; `Docs/scene-wiring-checklist.md` is now a historical record.
 
-Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, ruler-driven corruption with kings and princes who die of old age, pathfinding (Stage 1), physical war with marching armies, battles, city capture and peace offers (Stage 2, complete), and crossing water: harbours, boats, sea colonies, overseas war and sea battles (Stage 3, 3A–3D applied and tested 2026-12-15, **not committed**).
+Post-MVP features in and working: camera pan/zoom/hover, citizen placement (no auto-spawn), unified UI theme + factory, bottom dock bar, physical citizens drawn as dots, cities / princes / loyalty / secession, citizen jobs, mountain relocation, population food upkeep, ruler-driven corruption with kings and princes who die of old age, pathfinding (Stage 1), physical war with marching armies, battles, city capture and peace offers (Stage 2, complete), and crossing water: harbours, boats, sea colonies, overseas war and sea battles (Stage 3, 3A–3D, committed 2026-12-15 as bab8e94).
 
-**Next candidates:** commit Stage 3 (ask the user), then economies (the user expects trade between kingdoms to keep peace after a truce, see Stage 2D; it also gives Production a use), the boom-and-bust starvation cycle (own session), and the Stage 3 balance questions below. Open balance questions are listed under "Known balance notes".
+**Next candidates:** economies (the user expects trade between kingdoms to keep peace after a truce, see Stage 2D; it also gives Production a use), the boom-and-bust starvation cycle (own session), and the Stage 3 balance questions below. Open balance questions are listed under "Known balance notes".
 
 ---
 
